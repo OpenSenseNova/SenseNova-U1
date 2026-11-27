@@ -13,50 +13,32 @@ from PIL import Image
 
 import sensenova_u1
 from sensenova_u1.utils import (
+    DEFAULT_FAST_ACTIVATION_RESERVE_GIB,
+    DEFAULT_FAST_VRAM_FRACTION,
+    DEFAULT_FAST_VRAM_HEADROOM_GIB,
     DEFAULT_IMAGE_PATCH_SIZE,
     DEFAULT_VRAM_MODE,
     InferenceProfiler,
     add_offload_args,
     best_available_device,
     load_and_merge_lora_weight_from_safetensors,
-    load_model_and_tokenizer,
+    load_model_and_tokenizer_for_format,
     make_offload_ctx,
     seed_all_accelerators,
+    vram_mode_keeps_generation_resident,
     vram_mode_to_prefetch_count,
+)
+from sensenova_u1.utils.resolutions import (
+    add_resolution_args,
+    calculate_image_size,
+    print_output_size,
+    resolve_cli_image_size,
 )
 
 NORM_MEAN = (0.5, 0.5, 0.5)
 NORM_STD = (0.5, 0.5, 0.5)
 
 DEFAULT_SEED = 42
-
-SUPPORTED_RESOLUTIONS: dict[str, tuple[int, int]] = {
-    "1:1": (1536, 1536),
-    "16:9": (2048, 1152),
-    "9:16": (1152, 2048),
-    "3:2": (1888, 1248),
-    "2:3": (1248, 1888),
-    "4:3": (1760, 1312),
-    "3:4": (1312, 1760),
-    "1:2": (1088, 2144),
-    "2:1": (2144, 1088),
-    "1:3": (864, 2592),
-    "3:1": (2592, 864),
-}
-
-DEFAULT_RESOLUTION = "16:9"
-DEFAULT_WIDTH, DEFAULT_HEIGHT = SUPPORTED_RESOLUTIONS[DEFAULT_RESOLUTION]
-
-
-def _warn_if_unsupported(width: int, height: int) -> None:
-    if (width, height) in SUPPORTED_RESOLUTIONS.values():
-        return
-    buckets = ", ".join(f"{r}->{w}x{h}" for r, (w, h) in SUPPORTED_RESOLUTIONS.items())
-    print(
-        f"[warn] ({width}x{height}) is outside the trained resolution set; "
-        f"quality may degrade. Supported buckets: {buckets}"
-    )
-
 
 # Interleave inference requires a system prompt that describes the
 # think / no-think protocol expected by the model during training.
@@ -136,16 +118,26 @@ class SenseNovaU1Interleave:
         model_path: str,
         device: str = "cuda",
         dtype: torch.dtype = torch.bfloat16,
+        model_format: str = "auto",
         gguf_checkpoint: str | None = None,
         device_map: str | None = None,
         max_memory: str | None = None,
         vram_mode: str = DEFAULT_VRAM_MODE,
+        fast_vram_fraction: float = DEFAULT_FAST_VRAM_FRACTION,
+        fast_vram_headroom_gib: float = DEFAULT_FAST_VRAM_HEADROOM_GIB,
+        fast_activation_reserve_gib: float = DEFAULT_FAST_ACTIVATION_RESERVE_GIB,
+        fast_vram_budget_gib: float | None = None,
     ) -> None:
         self.device = device
         self.vram_mode = vram_mode
         self.prefetch_count = vram_mode_to_prefetch_count(vram_mode)
-        self.model, self.tokenizer = load_model_and_tokenizer(
+        self.fast_vram_fraction = fast_vram_fraction
+        self.fast_vram_headroom_gib = fast_vram_headroom_gib
+        self.fast_activation_reserve_gib = fast_activation_reserve_gib
+        self.fast_vram_budget_gib = fast_vram_budget_gib
+        self.model, self.tokenizer = load_model_and_tokenizer_for_format(
             model_path,
+            model_format=model_format,
             dtype=dtype,
             device=device,
             gguf_checkpoint=gguf_checkpoint,
@@ -159,17 +151,27 @@ class SenseNovaU1Interleave:
         self,
         prompt: str,
         input_images: Sequence[Image.Image] = (),
-        image_size: tuple[int, int] = (DEFAULT_WIDTH, DEFAULT_HEIGHT),
+        image_size: tuple[int, int] = calculate_image_size(),
         cfg_scale: float = 4.0,
         img_cfg_scale: float = 1.0,
         timestep_shift: float = 3.0,
         cfg_interval: tuple[float, float] = (0.0, 1.0),
         num_steps: int = 50,
+        max_images: int = 10,
         think_mode: bool = True,
         system_message: str = DEFAULT_SYSTEM_MESSAGE,
         seed: int = 0,
     ) -> tuple[str, list[Image.Image]]:
-        with make_offload_ctx(self.model, self.prefetch_count, self.device) as offloaded:
+        with make_offload_ctx(
+            self.model,
+            self.prefetch_count,
+            self.device,
+            keep_generation_resident=vram_mode_keeps_generation_resident(self.vram_mode),
+            fast_vram_fraction=self.fast_vram_fraction,
+            fast_vram_headroom_gib=self.fast_vram_headroom_gib,
+            fast_activation_reserve_gib=self.fast_activation_reserve_gib,
+            fast_vram_budget_gib=self.fast_vram_budget_gib,
+        ) as offloaded:
             text, image_tensors = offloaded.interleave_gen(
                 self.tokenizer,
                 prompt,
@@ -180,6 +182,7 @@ class SenseNovaU1Interleave:
                 timestep_shift=timestep_shift,
                 cfg_interval=cfg_interval,
                 num_steps=num_steps,
+                max_images=max_images,
                 system_message=system_message,
                 think_mode=think_mode,
                 seed=seed,
@@ -202,18 +205,16 @@ def _load_input_images(paths: Sequence[str], image_root: str = "") -> list[Image
 
 def _resolve_image_size(
     input_images: Sequence[Image.Image],
-    fallback_w: int,
-    fallback_h: int,
+    fallback_size: tuple[int, int],
 ) -> tuple[int, int]:
     """Pick generation (W, H). With input images, follow the first one so
     edits stay aligned (snapped to 32-aligned buckets via ``smart_resize``).
-    Without input images, use the caller-provided fallback as-is — it is
-    expected to already be one of ``SUPPORTED_RESOLUTIONS``."""
+    Without input images, use the caller-provided fallback as-is."""
     if input_images:
         w, h = input_images[0].size
         resized_h, resized_w = smart_resize(h, w)
         return resized_w, resized_h
-    return fallback_w, fallback_h
+    return fallback_size
 
 
 def _save_outputs(
@@ -291,11 +292,10 @@ def parse_args() -> argparse.Namespace:
         help=(
             'JSONL file, one sample per line. Required: {"prompt": ...} or '
             '{"conversations": [{"from": "human", "value": ...}, ...]}. '
-            'Optional: {"image": [paths], "width": W, "height": H, "seed": S, '
+            'Optional: {"image": [paths], "width": W, "height": H, '
             '"think_mode": bool}. '
-            "If 'image' is set, output size follows the first input image "
-            "(via smart_resize); 'width'/'height' are used only for "
-            "text-only samples."
+            "With input images and no CLI size options, use the first input image to derive the size. "
+            "Otherwise, a per-sample width and height override the CLI size."
         ),
     )
     p.add_argument(
@@ -323,30 +323,7 @@ def parse_args() -> argparse.Namespace:
         help="Filename stem when using --prompt. Generated files are <stem>.txt and <stem>_image_<i>.png.",
     )
 
-    p.add_argument(
-        "--resolution",
-        default=DEFAULT_RESOLUTION,
-        choices=list(SUPPORTED_RESOLUTIONS.keys()),
-        help=(
-            f"Aspect-ratio bucket used when no input image is provided "
-            f"(default: {DEFAULT_RESOLUTION} -> "
-            f"{SUPPORTED_RESOLUTIONS[DEFAULT_RESOLUTION][0]}x"
-            f"{SUPPORTED_RESOLUTIONS[DEFAULT_RESOLUTION][1]}). "
-            "Overridden by --width/--height when both are set."
-        ),
-    )
-    p.add_argument(
-        "--width",
-        type=int,
-        default=None,
-        help="Explicit fallback width. Overrides --resolution when both --width and --height are set.",
-    )
-    p.add_argument(
-        "--height",
-        type=int,
-        default=None,
-        help="Explicit fallback height. Overrides --resolution when both --width and --height are set.",
-    )
+    add_resolution_args(p)
     p.add_argument("--cfg_scale", type=float, default=4.0)
     p.add_argument("--img_cfg_scale", type=float, default=1.0)
     p.add_argument("--timestep_shift", type=float, default=3.0)
@@ -358,6 +335,7 @@ def parse_args() -> argparse.Namespace:
         metavar=("LO", "HI"),
     )
     p.add_argument("--num_steps", type=int, default=50)
+    p.add_argument("--max_images", type=int, default=10, help="Maximum number of generated images (default: 10).")
     p.add_argument(
         "--think_mode",
         action=argparse.BooleanOptionalAction,
@@ -373,10 +351,7 @@ def parse_args() -> argparse.Namespace:
         "--seed",
         type=int,
         default=DEFAULT_SEED,
-        help=(
-            f"Random seed for reproducible sampling (default: {DEFAULT_SEED}). "
-            "In --jsonl mode, a per-sample `seed` field overrides this."
-        ),
+        help=f"Random seed for each sample in this run (default: {DEFAULT_SEED}).",
     )
 
     p.add_argument(
@@ -388,6 +363,15 @@ def parse_args() -> argparse.Namespace:
         "--dtype",
         default="bfloat16",
         choices=["bfloat16", "float16", "float32"],
+    )
+    p.add_argument(
+        "--model_format",
+        default="auto",
+        choices=["auto", "bf16", "fp8", "int8-convrot", "gguf"],
+        help=(
+            "Native checkpoint format. 'auto' detects SenseNova native INT8/FP8 metadata "
+            "and leaves ordinary HF/Safetensors checkpoints on the standard loader."
+        ),
     )
     add_offload_args(p)
     p.add_argument(
@@ -416,7 +400,11 @@ def parse_args() -> argparse.Namespace:
             f"normalized per image token (patch size = {DEFAULT_IMAGE_PATCH_SIZE})."
         ),
     )
-    return p.parse_args()
+    args = p.parse_args()
+    if args.max_images < 1:
+        p.error("--max_images must be at least 1.")
+    args.image_size = resolve_cli_image_size(p, args)
+    return args
 
 
 def main() -> None:
@@ -432,8 +420,13 @@ def main() -> None:
         device=args.device,
         config={
             "vram_mode": args.vram_mode,
+            "fast_vram_fraction": args.fast_vram_fraction,
+            "fast_vram_headroom_gib": args.fast_vram_headroom_gib,
+            "fast_activation_reserve_gib": args.fast_activation_reserve_gib,
+            "fast_vram_budget_gib": args.fast_vram_budget_gib,
             "attn_backend": sensenova_u1.effective_attn_backend(),
             "dtype": args.dtype,
+            "model_format": args.model_format,
             "gguf": args.gguf_checkpoint,
         },
     )
@@ -442,10 +435,15 @@ def main() -> None:
             args.model_path,
             device=args.device,
             dtype=dtype,
+            model_format=args.model_format,
             gguf_checkpoint=args.gguf_checkpoint,
             device_map=args.device_map,
             max_memory=args.max_memory,
             vram_mode=args.vram_mode,
+            fast_vram_fraction=args.fast_vram_fraction,
+            fast_vram_headroom_gib=args.fast_vram_headroom_gib,
+            fast_activation_reserve_gib=args.fast_activation_reserve_gib,
+            fast_vram_budget_gib=args.fast_vram_budget_gib,
         )
 
     if args.lora_path is not None:
@@ -455,18 +453,15 @@ def main() -> None:
     cfg_interval = tuple(args.cfg_interval)
     out_dir = Path(args.output_dir)
 
-    if args.width is not None and args.height is not None:
-        fallback_w, fallback_h = args.width, args.height
-        _warn_if_unsupported(fallback_w, fallback_h)
-    else:
-        fallback_w, fallback_h = SUPPORTED_RESOLUTIONS[args.resolution]
+    fallback_size = args.image_size or calculate_image_size()
 
     # Single-sample inference: --prompt + optional --image (repeatable).
     if args.prompt is not None:
         print("prompt:", args.prompt)
         input_images = _load_input_images(args.image)
-        w, h = _resolve_image_size(input_images, fallback_w, fallback_h)
+        w, h = args.image_size or _resolve_image_size(input_images, fallback_size)
         # _set_seed(args.seed)
+        print_output_size(w, h)
         with profiler.time_generate(w, h, 1) as gen:
             text, images = engine.generate(
                 args.prompt,
@@ -477,6 +472,7 @@ def main() -> None:
                 timestep_shift=args.timestep_shift,
                 cfg_interval=cfg_interval,
                 num_steps=args.num_steps,
+                max_images=args.max_images,
                 think_mode=args.think_mode,
                 system_message=args.system_message,
                 seed=args.seed,
@@ -511,19 +507,16 @@ def main() -> None:
         for i, sample in enumerate(tqdm(samples, desc="interleave")):
             prompt = _extract_prompt(sample)
             input_images = _sample_images(sample, image_root=args.image_root)
-            if input_images:
-                # When the sample ships input images, always follow their
-                # size (via smart_resize); any per-sample width/height is
-                # treated as a no-input-image fallback only.
-                w, h = _resolve_image_size(input_images, fallback_w, fallback_h)
+            if input_images and args.image_size is None:
+                w, h = _resolve_image_size(input_images, fallback_size)
             elif "width" in sample and "height" in sample:
                 w, h = int(sample["width"]), int(sample["height"])
-                _warn_if_unsupported(w, h)
             else:
-                w, h = fallback_w, fallback_h
+                w, h = fallback_size
             think_mode = bool(sample.get("think_mode", args.think_mode))
             # _set_seed(int(sample.get("seed", args.seed)))
 
+            print_output_size(w, h, sample_number=i + 1)
             with profiler.time_generate(w, h, 1) as gen:
                 text, images = engine.generate(
                     prompt,
@@ -534,6 +527,7 @@ def main() -> None:
                     timestep_shift=args.timestep_shift,
                     cfg_interval=cfg_interval,
                     num_steps=args.num_steps,
+                    max_images=args.max_images,
                     think_mode=think_mode,
                     system_message=args.system_message,
                     seed=args.seed,

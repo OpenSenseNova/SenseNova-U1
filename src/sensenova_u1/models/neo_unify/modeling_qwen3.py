@@ -22,10 +22,12 @@ from transformers.modeling_outputs import BaseModelOutputWithPast, CausalLMOutpu
 from transformers.modeling_rope_utils import ROPE_INIT_FUNCTIONS, dynamic_rope_update
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS, PreTrainedModel
 from transformers.processing_utils import Unpack
-from transformers.utils import TransformersKwargs, auto_docstring, can_return_tuple
+from transformers.utils import TransformersKwargs, can_return_tuple
 from transformers.utils.deprecation import deprecate_kwarg
-from transformers.utils.generic import check_model_inputs
 from transformers import Qwen3Config
+
+from .transformers_compat import causal_mask_kwargs, model_input_compat, tied_weights_keys
+from .cfg_batching import BatchedCFGCache
 
 try:
     from flash_attn import flash_attn_func  # type: ignore
@@ -308,6 +310,8 @@ def _compute_default_rope_parameters(config, device=None, **_kwargs):
 class Qwen3RotaryEmbedding(nn.Module):
     inv_freq: torch.Tensor  # fix linting for `register_buffer`
 
+    compute_default_rope_parameters = staticmethod(_compute_default_rope_parameters)
+
     def __init__(self, config: Qwen3Config, device=None):
         super().__init__()
         # BC: "rope_type" was originally "type"
@@ -359,6 +363,23 @@ class Qwen3RotaryEmbedding(nn.Module):
             sin = emb.sin() * self.attention_scaling
 
         return cos.to(dtype=x.dtype), sin.to(dtype=x.dtype)
+
+
+def _generation_rope_cache(layers):
+    """Share static RoPE within a generation forward, after layer prefetch.
+
+    Decoder layers use the same configuration and non-persistent frequencies.
+    Keep this scoped to a forward so new positions, devices and dtypes cannot
+    reuse stale values. Stateful RoPE variants retain their per-layer updates.
+    """
+    if not layers or layers[0].training:
+        return None
+    attention = layers[0].self_attn
+    if any(rope.rope_type not in (None, "default") for rope in (attention.rotary_emb, attention.rotary_emb_hw)):
+        return None
+    # Populate lazily inside attention, after the layer's offload pre-hook
+    # has waited for any pending H2D transfer of its frequency buffers.
+    return []
 
 
 class Qwen3Attention(nn.Module):
@@ -420,6 +441,8 @@ class Qwen3Attention(nn.Module):
         hw_config = copy.deepcopy(config)
         hw_config.head_dim = config.head_dim // 4
         hw_config.rope_theta = config.rope_theta_hw
+        if isinstance(getattr(hw_config, "rope_parameters", None), dict):
+            hw_config.rope_parameters = {**hw_config.rope_parameters, "rope_theta": config.rope_theta_hw}
         hw_config.max_position_embeddings = config.max_position_embeddings_hw
         self.rotary_emb_hw = Qwen3RotaryEmbedding(config=hw_config)
     
@@ -609,13 +632,22 @@ class Qwen3Attention(nn.Module):
         value_states = self.v_proj_mot_gen(hidden_states).view(hidden_shape).transpose(1, 2)  # [B,H,S,D]
 
         # RoPE
-        cos_t, sin_t = self.rotary_emb(hidden_states, indexes[0].unsqueeze(0))
+        if indexes.ndim == 2:
+            indexes = indexes.unsqueeze(1)
+        rope_cache = kwargs.get("generation_rope_cache")
+        if rope_cache:
+            generation_rope = rope_cache[0]
+        else:
+            generation_rope = (
+                self.rotary_emb(hidden_states, indexes[0]),
+                self.rotary_emb_hw(hidden_states, indexes[1]),
+                self.rotary_emb_hw(hidden_states, indexes[2]),
+            )
+            if rope_cache is not None:
+                rope_cache.append(generation_rope)
+        (cos_t, sin_t), (cos_h, sin_h), (cos_w, sin_w) = generation_rope
         query_states_t, key_states_t = apply_rotary_pos_emb(query_states_t, key_states_t, cos_t, sin_t)
-
-        cos_h, sin_h = self.rotary_emb_hw(hidden_states, indexes[1].unsqueeze(0))
         query_states_h, key_states_h = apply_rotary_pos_emb(query_states_h, key_states_h, cos_h, sin_h)
-
-        cos_w, sin_w = self.rotary_emb_hw(hidden_states, indexes[2].unsqueeze(0))
         query_states_w, key_states_w = apply_rotary_pos_emb(query_states_w, key_states_w, cos_w, sin_w)
 
         # concat along head_dim
@@ -624,6 +656,21 @@ class Qwen3Attention(nn.Module):
         key_states = torch.cat([key_states_t, key_states_h, key_states_w], dim=-1)
 
         update_cache = kwargs.get("update_cache", True)
+
+        if isinstance(past_key_values, BatchedCFGCache):
+            if update_cache or attention_mask is not None:
+                raise ValueError("Batched CFG requires generation without a dense mask or prefix-cache updates")
+            attn_output = past_key_values.attention(
+                self.layer_idx,
+                query_states.transpose(1, 2).contiguous(),
+                key_states.transpose(1, 2).contiguous(),
+                value_states.transpose(1, 2).contiguous(),
+                _flash_or_sdpa,
+                dropout_p=0.0,
+                softmax_scale=self.scaling,
+                causal=False,
+            )
+            return self.o_proj_mot_gen(attn_output.reshape(*input_shape, -1).contiguous()), None
 
         # ------------------------------------------------------------------
         # Flash path:
@@ -756,7 +803,17 @@ class Qwen3Attention(nn.Module):
             return self.forward_und(hidden_states, indexes, attention_mask, past_key_values, cache_position, **kwargs)
         if not exist_non_image_gen_tokens and exist_image_gen_tokens:
             return self.forward_gen(hidden_states, indexes, attention_mask, past_key_values, cache_position, **kwargs)
-        
+
+        # Mixed und/gen path: mirrors forward_und / forward_gen per token type.
+        # (Fixed per issue #207: the time-dim qk-norm, the `.view(hidden_shape)` before
+        # chunking, and the transpose on the time chunk were previously missing.)
+        # Note: Remove this raise once fully tested.
+        raise NotImplementedError(
+            "The mixed und/gen forward path is not yet validated (issue #207): known "
+            "issues are fixed, but it has no parity test and no production caller. "
+            "Split the sequence at token-type boundaries and use forward_und / forward_gen."
+        )
+
         assert self.config._attn_implementation == "eager"
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
@@ -766,13 +823,21 @@ class Qwen3Attention(nn.Module):
             query_states[~image_gen_indicators] = self.q_proj(hidden_states[~image_gen_indicators])
         if exist_image_gen_tokens:
             query_states[image_gen_indicators] = self.q_proj_mot_gen(hidden_states[image_gen_indicators])
+        query_states = query_states.view(hidden_shape)  # [B, S, H, D]
         query_states_t, query_states_hw = query_states.chunk(2, dim=-1)
+
+        _query_states_t = query_states_t.new_zeros(query_states_t.shape)
+        if exist_non_image_gen_tokens:
+            _query_states_t[~image_gen_indicators] = self.q_norm(query_states_t[~image_gen_indicators])
+        if exist_image_gen_tokens:
+            _query_states_t[image_gen_indicators] = self.q_norm_mot_gen(query_states_t[image_gen_indicators])
+        query_states_t = _query_states_t.transpose(1, 2)  # [B, H, S, D/2]
 
         _query_states_hw = query_states_hw.new_zeros(query_states_hw.shape)
         if exist_non_image_gen_tokens:
             _query_states_hw[~image_gen_indicators] = self.q_norm_hw(query_states_hw[~image_gen_indicators])
         if exist_image_gen_tokens:
-            _query_states_hw[image_gen_indicators] = self.q_norm_hw_mot_gen(query_states_h[image_gen_indicators])
+            _query_states_hw[image_gen_indicators] = self.q_norm_hw_mot_gen(query_states_hw[image_gen_indicators])
         query_states_hw = _query_states_hw.transpose(1, 2)
         query_states_h, query_states_w = query_states_hw.chunk(2, dim=-1)
 
@@ -781,13 +846,21 @@ class Qwen3Attention(nn.Module):
             key_states[~image_gen_indicators] = self.k_proj(hidden_states[~image_gen_indicators])
         if exist_image_gen_tokens:
             key_states[image_gen_indicators] = self.k_proj_mot_gen(hidden_states[image_gen_indicators])
+        key_states = key_states.view(hidden_shape)  # [B, S, H_kv, D]
         key_states_t, key_states_hw = key_states.chunk(2, dim=-1)
+
+        _key_states_t = key_states_t.new_zeros(key_states_t.shape)
+        if exist_non_image_gen_tokens:
+            _key_states_t[~image_gen_indicators] = self.k_norm(key_states_t[~image_gen_indicators])
+        if exist_image_gen_tokens:
+            _key_states_t[image_gen_indicators] = self.k_norm_mot_gen(key_states_t[image_gen_indicators])
+        key_states_t = _key_states_t.transpose(1, 2)  # [B, H_kv, S, D/2]
 
         _key_states_hw = key_states_hw.new_zeros(key_states_hw.shape)
         if exist_non_image_gen_tokens:
             _key_states_hw[~image_gen_indicators] = self.k_norm_hw(key_states_hw[~image_gen_indicators])
         if exist_image_gen_tokens:
-            _key_states_hw[image_gen_indicators] = self.k_norm_hw_mot_gen(key_states_h[image_gen_indicators])
+            _key_states_hw[image_gen_indicators] = self.k_norm_hw_mot_gen(key_states_hw[image_gen_indicators])
         key_states_hw = _key_states_hw.transpose(1, 2)
         key_states_h, key_states_w = key_states_hw.chunk(2, dim=-1)
 
@@ -968,6 +1041,12 @@ class Qwen3DecoderLayer(GradientCheckpointingLayer):
         if not exist_non_image_gen_tokens and exist_image_gen_tokens:
             return self.forward_gen(hidden_states, image_gen_indicators, exist_non_image_gen_tokens, exist_image_gen_tokens, indexes, attention_mask, position_ids, past_key_values, use_cache, cache_position, **kwargs)
 
+        # Mixed und/gen path — see the NOTE in Qwen3Attention.forward for caveats.
+        raise NotImplementedError(
+            "Mixed und/gen decoder-layer forward is not yet validated (issue #207). "
+            "Split the sequence at token-type boundaries and use forward_und / forward_gen."
+        )
+
         residual = hidden_states
 
         _hidden_states = hidden_states.new_zeros(hidden_states.shape)
@@ -1008,7 +1087,6 @@ class Qwen3DecoderLayer(GradientCheckpointingLayer):
         return hidden_states
 
 
-@auto_docstring
 class Qwen3PreTrainedModel(PreTrainedModel):
     config: Qwen3Config
     base_model_prefix = "model"
@@ -1027,7 +1105,6 @@ class Qwen3PreTrainedModel(PreTrainedModel):
     }
 
 
-@auto_docstring
 class Qwen3Model(Qwen3PreTrainedModel):
     def __init__(self, config: Qwen3Config):
         super().__init__(config)
@@ -1048,8 +1125,7 @@ class Qwen3Model(Qwen3PreTrainedModel):
         # Initialize weights and apply final processing
         self.post_init()
 
-    @check_model_inputs
-    @auto_docstring
+    @model_input_compat
     def forward(
         self,
         input_ids: Optional[torch.LongTensor] = None,
@@ -1072,8 +1148,12 @@ class Qwen3Model(Qwen3PreTrainedModel):
             exist_non_image_gen_tokens = True
             exist_image_gen_tokens = False
         else:
-            exist_non_image_gen_tokens = (~image_gen_indicators).any()
-            exist_image_gen_tokens = image_gen_indicators.any()
+            # Normalize once before the decoder loop. Leaving these as CUDA
+            # scalar tensors makes every layer's Python branch read them back
+            # to the host, serializing the compute stream and defeating weight
+            # prefetch overlap.
+            exist_non_image_gen_tokens = bool((~image_gen_indicators).any().item())
+            exist_image_gen_tokens = bool(image_gen_indicators.any().item())
         
         if (input_ids is None) ^ (inputs_embeds is not None):
             raise ValueError("You must specify exactly one of input_ids or inputs_embeds")
@@ -1097,14 +1177,15 @@ class Qwen3Model(Qwen3PreTrainedModel):
         if not isinstance(causal_mask_mapping := attention_mask, dict):
             # Prepare mask arguments
             if input_ids is not None:
-                mask_kwargs = {
-                    "config": self.config,
-                    "input_embeds": inputs_embeds,
-                    "attention_mask": attention_mask,
-                    "cache_position": cache_position,
-                    "past_key_values": past_key_values,
-                    "position_ids": position_ids,
-                }
+                mask_kwargs = causal_mask_kwargs(
+                    create_causal_mask,
+                    config=self.config,
+                    inputs_embeds=inputs_embeds,
+                    attention_mask=attention_mask,
+                    cache_position=cache_position,
+                    past_key_values=past_key_values,
+                    position_ids=position_ids,
+                )
                 # Create the masks
                 causal_mask_mapping = {
                     "full_attention": create_causal_mask(**mask_kwargs),
@@ -1125,6 +1206,9 @@ class Qwen3Model(Qwen3PreTrainedModel):
             #     causal_mask_mapping["sliding_attention"] = create_sliding_window_causal_mask(**mask_kwargs)
 
         hidden_states = inputs_embeds
+
+        if exist_image_gen_tokens and not exist_non_image_gen_tokens:
+            kwargs["generation_rope_cache"] = _generation_rope_cache(self.layers)
 
         for decoder_layer in self.layers[: self.config.num_hidden_layers]:
             hidden_states = decoder_layer(
@@ -1155,9 +1239,8 @@ class Qwen3Model(Qwen3PreTrainedModel):
         )
 
 
-@auto_docstring
 class Qwen3ForCausalLM(Qwen3PreTrainedModel, GenerationMixin):
-    _tied_weights_keys = ["lm_head.weight"]
+    _tied_weights_keys = tied_weights_keys("lm_head.weight", "model.embed_tokens.weight")
     _tp_plan = {"lm_head": "colwise_rep"}
     _pp_plan = {"lm_head": (["hidden_states"], ["logits"])}
 
@@ -1171,7 +1254,6 @@ class Qwen3ForCausalLM(Qwen3PreTrainedModel, GenerationMixin):
         self.post_init()
 
     @can_return_tuple
-    @auto_docstring
     def forward(
         self,
         input_ids: Optional[torch.LongTensor] = None,
@@ -1234,7 +1316,7 @@ class Qwen3ForCausalLM(Qwen3PreTrainedModel, GenerationMixin):
             loss=loss,
             logits=logits,
             past_key_values=outputs.past_key_values,
-            hidden_states=hidden_states,
+            hidden_states=outputs.hidden_states,
             attentions=outputs.attentions,
         )
 

@@ -1,24 +1,49 @@
-# Installation (Transformers Inference)
+# Installation
 
-This guide covers setting up the Python environment for running SenseNova-U1 locally with the `transformers` backend.
+This guide covers the Python environment for running SenseNova-U1 and U1.5 locally with the `transformers` backend.
+
+> The repository root is the **inference project**. Training has an independent
+> project, lockfile, and virtual environment under [`training/`](../training/README.md);
+> do not install both dependency sets into the same environment.
 
 > **Software versions:** Python 3.11, torch 2.8, CUDA 12.8 (cu128). Update `pyproject.toml` index URLs if your driver requires a different CUDA version.
 
-We recommend [**uv**](https://docs.astral.sh/uv/) to manage the Python environment.
+Use [**uv**](https://docs.astral.sh/uv/) with the committed `uv.lock` to install the reference environment.
 
 > uv installation guide: <https://docs.astral.sh/uv/getting-started/installation/>
+
+Reference environment:
+
+| Component | Version or scope |
+| --- | --- |
+| OS | Linux |
+| Python | 3.11 |
+| PyTorch | 2.8 |
+| CUDA wheel | cu128 |
+| Runtime modes | `balanced` or `low` for offload |
+
+Check the environment before downloading a checkpoint:
+
+```bash
+python - <<'PY'
+import torch
+print("torch:", torch.__version__)
+print("cuda available:", torch.cuda.is_available())
+print("device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none")
+PY
+```
 
 ## 1. Clone the repository
 
 ```bash
-git clone https://github.com/OpenSenseNova/SenseNova-U1.git
+git clone --depth 1 https://github.com/OpenSenseNova/SenseNova-U1.git
 cd SenseNova-U1
 ```
 
 ## 2. Install dependencies with uv
 
 ```bash
-uv sync
+uv --project . sync --locked
 source .venv/bin/activate
 ```
 
@@ -28,7 +53,7 @@ The `sensenova_u1` package is installed in editable mode, so the canonical [NEO-
 > does not support cu128, change `[tool.uv.sources]` / `[[tool.uv.index]]`
 > in `pyproject.toml` to e.g. `https://download.pytorch.org/whl/cu126` (and
 > adjust the pinned torch / torchvision versions accordingly) before
-> running `uv sync`.
+> running `uv lock` and then `uv --project . sync --locked`.
 
 ## Optional: flash-attn
 
@@ -38,8 +63,10 @@ once flash-attn is importable the runtime picks it automatically (`--attn_backen
 
 ```bash
 # (a) Build from source via PyPI
-uv sync --extra flash
+uv --project . sync --locked --extra flash
 
 # (b) Install a prebuilt CUDA wheel matching your torch + Python
 uv pip install /path/to/flash_attn-2.8.3+cu12torch28cxx11abitrue-cp311-cp311-*.whl
 ```
+
+With the environment active, choose a model guide: [U1.5](u1.5_model.md), [U1.5 Preview](u1.5_preview.md#run-u15-preview), [U1 infographic](u1_infographic_model.md#run-infographic-v3), or [original U1](u1_model.md). Each guide links its own run commands and examples.

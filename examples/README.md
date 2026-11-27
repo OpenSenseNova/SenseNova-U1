@@ -1,7 +1,12 @@
 # Examples
 
-Reference inference scripts for SenseNova-U1. Every script here is intentionally
-self-contained — on top of the `sensenova_u1` package itself it only pulls in
+For ComfyUI, see the [official SenseNova-U1.6 templates](comfyui/README.md).
+
+Reference inference scripts for SenseNova-U1 and its releases. The
+[U1.5 model guide](../docs/u1.5_model.md) contains the shortest commands for
+the current U1.5 checkpoint; this page keeps the full CLI reference and older
+U1 or infographic examples. Every script here is intentionally self-contained
+— on top of the `sensenova_u1` package itself it only pulls in
 `torch`, `transformers`, `pillow`, `numpy` (and optionally `tqdm` /
 `flash-attn`).
 
@@ -19,7 +24,6 @@ examples/
 │       └── samples_infographic.jsonl
 ├── editing/                   # image editing (it2i)
 │   ├── inference.py
-│   ├── resize_inputs.py       # offline pre-resize helper (recommended)
 │   └── data/
 │       ├── samples.jsonl
 │       ├── samples_reasoning.jsonl
@@ -40,56 +44,33 @@ examples/
         └── images/
 ```
 
-## Multi-GPU dispatch
+## Single-GPU memory modes
 
-All reference inference scripts support Transformers / Accelerate device-map loading.
-For multi-GPU machines, add `--device_map auto` so Accelerate can split the model across visible GPUs:
-
-```bash
-python examples/t2i/inference.py \
-  --model_path SenseNova/SenseNova-U1-8B-MoT \
-  --prompt "A cinematic mountain village at sunrise" \
-  --device_map auto \
-  --max_memory "0=22GiB,1=22GiB" \
-  --output output.png
-```
-
-When `--device_map` is set, the model is dispatched by Accelerate and the
-script does not call `.to(device)` on the full model.
-
-With `--device_map auto`, Accelerate estimates module sizes, checks the
-available memory on each visible GPU, and assigns modules to GPUs in order.
-Passing `--max_memory` overrides the automatically detected per-device budget
-and is recommended for reproducible placement on heterogeneous setups.
-
-`--max_memory` constrains how Transformers / Accelerate places **model weights** across GPUs.
-It is not a hard end-to-end VRAM cap: forward-time activation tensors, KV cache,
-PyTorch reserved memory, and image-generation intermediates still need extra room.
-On small GPUs, set the per-GPU budget below physical VRAM (for example `26GiB`-`28GiB` on a 32GB card)
-and lower resolution / batch size if generation still OOMs.
-
-### Low-VRAM single-card: `--vram_mode`
-
-For single-card low-VRAM setups, prefer the project's layer-offload path over Accelerate CPU/disk
-dispatch — it is significantly faster and is supported by all four reference scripts (t2i,
-interleave, editing, vqa):
+On a single GPU, start U1.5 with `--vram_mode balanced`; the CLI uses `full` when this option is omitted. All four reference scripts (t2i, interleave, editing, vqa) accept the memory modes below. `balanced` and `low` need substantial host RAM: process CPU RSS peaked around 52.2 GiB in the RTX 5090 U1.5 runs. Plan for 64 GB of system RAM as a starting point; see the [U1.5 memory and timing results](../docs/u1.5_inference.md) for the tested scope and GPU figures.
 
 | `--vram_mode` | Behavior |
 |---------------|----------|
-| `full`        | Whole model on GPU, no offload. Fastest. (Default.) |
-| `low`         | Synchronous per-layer CPU<->GPU swap. Smallest weight footprint, slowest. |
-| `balanced`    | Async prefetch (overlaps host->device with compute). Faster than `low`. |
+| `full`        | Whole model on GPU, no offload. (Default.) |
+| `fast`        | Async prefetch, then retain generation layers within the GPU memory budget. |
+| `low`         | Synchronous per-layer CPU<->GPU swap to reduce weight VRAM use. |
+| `balanced`    | Async prefetch to overlap data transfer with compute. Recommended starting mode for U1.5. |
+
+Fast-mode residency controls are shared by all four scripts:
+
+| Option | Default | Meaning |
+|--------|---------|---------|
+| `--fast_vram_fraction` | `0.90` | Automatic budget as a fraction of physical VRAM. |
+| `--fast_vram_headroom_gib` | `2` | Reusable VRAM headroom reserved for later allocations. |
+| `--fast_activation_reserve_gib` | `4` | Allowance for post-decoder activations. |
+| `--fast_vram_budget_gib` | unset | Absolute budget overriding the fraction. |
 
 ```bash
 python examples/t2i/inference.py \
-  --model_path SenseNova/SenseNova-U1-8B-MoT \
+  --model_path sensenova/SenseNova-U1-8B-MoT \
   --prompt "A cinematic mountain village at sunrise" \
   --vram_mode balanced \
   --output output.png
 ```
-
-`--vram_mode` is mutually exclusive with `--device_map`: layer offload requires the model to stay
-on CPU between forwards, which is incompatible with Accelerate's static dispatch.
 
 ## Text-to-Image
 
@@ -98,17 +79,19 @@ Single prompt:
 ```bash
 python examples/t2i/inference.py \
   --model_path sensenova/SenseNova-U1-8B-MoT \
-  --prompt "这张信息图的标题是“SenseNova-U1”，采用现代极简科技矩阵风格。整体布局为水平三列网格结构，背景是带有极浅银灰色细密点阵的哑光纯白高级纸张纹理，画面长宽比为16:9。\n\n排版采用严谨的视觉层级：主标题使用粗体无衬线黑体字，正文使用清晰的现代等宽字体。配色方案极其克制，以纯白色为底，深炭黑为主视觉文字和边框，浅石板灰用于背景色块和次要信息区分，图标采用精致的银灰色线框绘制。\n\n在画面正上方居中位置，使用醒目的深炭黑粗体字排布着大标题“SenseNova-U1”。标题正下方是浅石板灰色的等宽字体副标题“新一代端到端统一多模态大模型家族”。\n\n画面主体分为左、中、右三个相等的垂直信息区块，区块之间通过充足的负空间进行物理隔离。\n\n左侧区块的主题是概述。顶部有一个银灰色线框绘制的、由放大镜和齿轮交织的图标，旁边是粗体小标题“Overview”。该区块内从上到下垂直排列着三个要点：第一个要点旁边是一个代表文档与照片重叠的极简图标，紧跟着文字“多模态模型家族，统一文本/图像理解和生成”。向下是由两个相连的同心圆组成的架构图标，配有文字“基于NEO-Unify架构（端到端统一理解和生成）”。最下方是一个带有斜线划掉的眼睛和漏斗形状的图标，明确指示文本“无需视觉编码器(VE)和变分自编码器(VAE)”。\n\n中间区块展示模型矩阵。顶部是一个包含两个分支节点的树状网络图标，旁边是粗体小标题“两个模型规格”。区块内分为上下两个包裹在浅石板灰色极细边框内的卡片。上方的卡片内画着一个代表高密度的实心几何立方体图标，大字标注“SenseNova-U1-8B-MoT”，下方是等宽字体说明“8B MoT 密集主干模型”。下方的卡片内画着一个带有闪电符号的网状发光大脑图标，大字标注“SenseNova-U1-A3B-MoT”，下方是等宽字体说明“A3B MoT 混合专家（MoE）主干模型”。在这两个独立卡片的正下方，左侧放置一个笑脸轮廓图标搭配文字“将在HF等平台公开”，右侧放置一个带有折角的书面报告图标搭配文字“将发布技术报告”。\n\n右侧区块呈现核心优势。顶部是一个代表巅峰的上升阶梯折线图图标，旁边是粗体小标题“Highlights”。该区块内部垂直分布着四个带有浅石板灰底色的长方形色块，每个色块内部左侧对应一个具体的图标，右侧为文字。第一个色块内是一个无缝相连的莫比乌斯环图标，配文“原生统一架构，无VE和VAE”。第二个色块内是一个顶端带有星星的奖杯图标，配文“单一统一模型在理解和生成任务上均达到SOTA性能”。第三个色块内是代表文本行与拍立得照片交替穿插的图标，配文“强大的原生交错推理能力（模型原生生成图像进行推理）”。最后一个色块内是一个被切分出一小块的硬币与详细饼状图结合的图标，配文“能生成复杂信息图表，性价比出色”。" \
-  --width 2720 --height 1536 \
-  --device_map auto \
+  --prompt "A four-step pour-over coffee infographic on a light background, titled Pour-over Coffee" \
+  --bucket 4m --aspect_ratio 16:9 \
+  --vram_mode balanced \
   --batch_size 1 \
   --cfg_scale 4.0 --cfg_norm none --timestep_shift 3.0 --num_steps 50 \
   --output output.png \
   --profile
 ```
 
-Batched prompts from a JSONL file (each line must contain a `prompt`;
-`width` / `height` / `seed` are optional):
+The [original infographic prompt](t2i/data/u1_infographic_prompt.txt) is kept as a sample input. Its release copy does not describe the current version.
+
+Batched prompts from a JSONL file. Each line needs a `prompt` and can set a `seed`.
+A `width` and `height` pair overrides the CLI output size for that sample.
 
 ```bash
 python examples/t2i/inference.py \
@@ -121,18 +104,36 @@ python examples/t2i/inference.py \
 
 See [`t2i/data/samples.jsonl`](./t2i/data/samples.jsonl) for a tiny starter file. Run `python examples/t2i/inference.py --help` for the full flag list.
 
-Infographic-focused batched generation:
+Infographic-focused V3 batched generation:
 
 ```bash
 python examples/t2i/inference.py \
-    --model_path sensenova/SenseNova-U1-8B-MoT-Infographic \
-    --jsonl examples/t2i/data/samples_infographic_showcases.jsonl \
+    --model_path sensenova/SenseNova-U1-8B-MoT-Infographic-V3 \
+    --jsonl examples/t2i/data/samples_infographic_V2.jsonl \
     --output_dir outputs/ \
     --cfg_scale 4.0 --cfg_norm none --timestep_shift 3.0 --num_steps 50 \
     --profile
 ```
 
-See [`t2i/data/samples_infographic_showcases.jsonl`](./t2i/data/samples_infographic_showcases.jsonl) to reproduce the infographic showcases, and the generated results can be viewed in [Infographic Showcases](../docs/u1_infographic_showcases.md).
+The prompts in the existing [`t2i/data/samples_infographic_V2.jsonl`](./t2i/data/samples_infographic_V2.jsonl) are also suitable for V3. For model details, see [Infographic Model](../docs/u1_infographic_model.md).
+
+Infographic-focused 8-step LoRA generation (V1.0 LoRA)
+
+```bash
+hf download sensenova/SenseNova-U1-8B-MoT-LoRAs \
+  SenseNova-U1-8B-MoT-Infographic-LoRA-8step-V1.0.safetensors \
+  --local-dir ./models/SenseNova-U1-8B-MoT-LoRAs
+
+python examples/t2i/inference.py \
+    --model_path sensenova/SenseNova-U1-8B-MoT-Infographic \
+    --lora_path ./models/SenseNova-U1-8B-MoT-LoRAs/SenseNova-U1-8B-MoT-Infographic-LoRA-8step-V1.0.safetensors \
+    --jsonl examples/t2i/data/samples_infographic.jsonl \
+    --output_dir outputs/ \
+    --cfg_scale 1.0 --cfg_norm none --timestep_shift 3.0 --num_steps 8 \
+    --profile
+```
+
+The 8-step infographic LoRA above is released for `SenseNova-U1-8B-MoT-Infographic` and can also be used with `SenseNova-U1-8B-MoT-Infographic-V2` for faster generation, but may reduce aesthetics or cause blurry/repeated text. For best quality, use the full V2 checkpoint.
 
 ### T2I reasoning (think mode)
 
@@ -144,7 +145,7 @@ Single prompt (image + reasoning text):
 python examples/t2i/inference.py \
   --model_path sensenova/SenseNova-U1-8B-MoT \
   --prompt "A male peacock trying to attract a female" \
-  --width 2048 --height 2048 \
+  --bucket 4m --aspect_ratio 1:1 \
   --cfg_scale 4.0 --cfg_norm none --timestep_shift 3.0 --num_steps 50 \
   --seed 42 \
   --think \
@@ -166,32 +167,31 @@ python examples/t2i/inference.py \
     --profile
 ```
 
-JSONL: set `"think": true` per sample, or pass `--think` for all samples.
+In JSONL mode, `--think` sets the run default. A sample's `think` field overrides it.
 
 ### Supported resolution buckets
 
-SenseNova-U1 is trained on ~2K-pixel resolution buckets. Passing arbitrary `--width` / `--height` is allowed but quality may degrade for untrained shapes.
+Each script prints the resolved size before generating a sample, in the form `[resolution] sample=1 --width 1536 --height 1536`. Sample numbers start at 1. Copy both flags to reuse that output size. Both values must be positive multiples of 32, and the pair overrides `--bucket` and `--aspect_ratio`.
 
-| Aspect ratio | Width × Height |
-| :----------- | :------------- |
-| 1:1          | 2048 × 2048    |
-| 16:9 / 9:16  | 2720 × 1536 / 1536 × 2720 |
-| 3:2 / 2:3    | 2496 × 1664 / 1664 × 2496 |
-| 4:3 / 3:4    | 2368 × 1760 / 1760 × 2368 |
-| 2:1 / 1:2    | 2880 × 1440 / 1440 × 2880 |
-| 3:1 / 1:3    | 3456 × 1152 / 1152 × 3456 |
+Select an output size with `--bucket` and `--aspect_ratio`. The CLI accepts pixel budgets from `1m` through `16m`, including fractional values such as `2.5m` and `12.5m`. Each `m` represents 1024 × 1024 pixels. Start with `4m`. For the aspect ratio, use two positive integers in `W:H` format and a ratio from `1:3` through `3:1`, such as `21:9` or `5:4`. When you supply just one flag, the other defaults to `4m` or `9:16`. The scripts calculate dimensions from the chosen budget and aspect ratio, then round both axes down to multiples of 32. Use a checkpoint that supports the requested output size. The table shows some example sizes.
+
+| Aspect ratio | 1M width × height | 4M width × height | 16M width × height |
+| :----------- | :---------------- | :---------------- | :----------------- |
+| 1:1          | 1024 × 1024             | 2048 × 2048             | 4096 × 4096             |
+| 16:9 / 9:16  | 1344 × 768 / 768 × 1344 | 2720 × 1536 / 1536 × 2720 | 5440 × 3072 / 3072 × 5440 |
+| 3:2 / 2:3    | 1248 × 832 / 832 × 1248 | 2496 × 1664 / 1664 × 2496 | 4992 × 3328 / 3328 × 4992 |
+| 4:3 / 3:4    | 1152 × 864 / 864 × 1152 | 2336 × 1760 / 1760 × 2336 | 4704 × 3520 / 3520 × 4704 |
+| 2:1 / 1:2    | 1440 × 704 / 704 × 1440 | 2880 × 1440 / 1440 × 2880 | 5792 × 2880 / 2880 × 5792 |
+| 3:1 / 1:3    | 1760 × 576 / 576 × 1760 | 3520 × 1152 / 1152 × 3520 | 7072 × 2336 / 2336 × 7072 |
+
+Text-to-image defaults to `4m` at `9:16` (1536 × 2720). For example, `--bucket 8m --aspect_ratio 1:1` selects 2880 × 2880. In JSONL mode, the flags set the size for samples without their own dimensions.
 
 ### Prompt Enhancement for Infographics
 
-Short prompts — especially for **infographic** generation — can be enhanced by a strong LLM before inference, which noticeably lifts information density, typography fidelity, and layout adherence. Enable with `--enhance`:
+`--enhance` calls an external model to expand the prompt before U1 generates the image. It requires an API key and adds one request. See [prompt enhancement](../docs/prompt_enhancement.md) for backend configuration.
 
 ```bash
-# export U1_ENHANCE_API_KEY=sk-...                # required
-# defaults target Gemini 3.1 Pro via its OpenAI-compatible endpoint;
-# override any of these to point at SenseNova / Claude / Kimi 2.5 etc.:
-# export U1_ENHANCE_BACKEND=chat_completions   # or 'anthropic'
-# export U1_ENHANCE_ENDPOINT=https://...chat/completions
-# export U1_ENHANCE_MODEL=gemini-3.1-pro
+export U1_ENHANCE_API_KEY="your-api-key"
 
 python examples/t2i/inference.py \
   --model_path sensenova/SenseNova-U1-8B-MoT \
@@ -199,8 +199,6 @@ python examples/t2i/inference.py \
   --enhance --print_enhance \
   --output output.png
 ```
-
-See [`docs/prompt_enhancement.md`](../docs/prompt_enhancement.md) for full details.
 
 ## Image Editing (it2i)
 
@@ -211,16 +209,14 @@ python examples/editing/inference.py \
   --model_path sensenova/SenseNova-U1-8B-MoT \
   --prompt "Change the jacket of the person on the left to bright yellow." \
   --image examples/editing/data/images/1.webp \
+  --bucket 4m --aspect_ratio 1:1 \
   --cfg_scale 4.0 --img_cfg_scale 1.0 --cfg_norm none \
   --timestep_shift 3.0 --num_steps 50 \
   --output edited.png \
   --profile --compare
 ```
 
-Batched edits from a JSONL file (each line must contain a `prompt` and
-`image` path; `seed` / `type` are optional; `image` can also be a list of
-paths to pass multiple reference images; a per-sample `width` + `height` pair
-overrides the CLI default for that line):
+Batched edits from a JSONL file. Each line needs a `prompt` and an `image` path or list of reference paths. It can also have a `type` label for the output filename. Use `--seed` to set the seed for the run.
 
 ```bash
 python examples/editing/inference.py \
@@ -232,10 +228,28 @@ python examples/editing/inference.py \
     --profile --compare
 ```
 
-Output resolution has two modes:
+### Infographic Editing (V3)
 
-- **Auto (default)**: omit `--width / --height` — output tracks the first input via `smart_resize` (aspect ratio preserved, total pixels normalized to `--target_pixels` default `2048 * 2048`, H / W snapped to multiples of 32).
-- **Explicit**: pass `--width W --height H` (both multiples of 32). 2048 × 2048 is a good general-purpose choice.
+Use `SenseNova-U1-8B-MoT-Infographic-V3` for infographic editing:
+
+```bash
+python examples/editing/inference.py \
+  --model_path sensenova/SenseNova-U1-8B-MoT-Infographic-V3 \
+  --prompt "Change the main title to 'SenseNova-U1 V3' while preserving the remaining content and layout." \
+  --image docs/assets/showcases/t2i_infographic/0004.webp \
+  --cfg_scale 4.0 --img_cfg_scale 1.0 --cfg_norm none \
+  --timestep_shift 3.0 --num_steps 50 \
+  --output edited_infographic.png \
+  --profile --compare
+```
+
+The editing script accepts an exact size, a pixel budget and aspect ratio, or a size derived from the input.
+
+- Pass `--width` and `--height` together to reuse an exact output size.
+- Pass `--bucket 4m --aspect_ratio 1:1` for 2048 × 2048 or select another combination from the [resolution table](#supported-resolution-buckets).
+- For auto sizing, `smart_resize` uses the aspect ratio of the first input after any input resizing. It targets `--target_pixels` (default `2048 * 2048`) and aligns the output dimensions to multiples of 32.
+
+A JSONL sample can override the CLI selection with both `width` and `height`, each a multiple of 32.
 
 For best editing quality, provide high-resolution input/reference images when possible.
 Use `--input_max_pixels auto` to keep up to two inputs at 2048 × 2048 and divide that total budget across more inputs.
@@ -254,19 +268,20 @@ See [`editing/data/samples.jsonl`](./editing/data/samples.jsonl) for a tiny star
 `examples/interleave/inference.py` drives `model.interleave_gen`, which produces
 **interleaved text and images in a single response**. The model can emit a
 `<think>...</think>` reasoning block that generates intermediate images, followed
-by a concise final answer. See [`interleave/run.sh`](./interleave/run.sh) for a
-three-mode launcher covering every usage pattern below.
+by a concise final answer. Set `MODEL_PATH` to a local checkpoint path or Hugging Face model ID, then run `bash examples/interleave/run.sh` to launch the examples below. See [`interleave/run.sh`](./interleave/run.sh).
 
-**Output files:** every sample writes `<stem>.txt` (generated text) plus `<stem>_image_<i>.png` for each generated image; `--jsonl` mode also emits a `results.jsonl` manifest.
+Each sample writes its prompt and generated text to `<stem>.txt`, generated images to `<stem>_image_<i>.png`, and copies of any input images to `<stem>_input_<i>.png`. JSONL mode also writes a `results.jsonl` manifest.
 
-**Resolution:** when input images are provided via `--image` or the JSONL `image` field, the output resolution follows the first input image (snapped to 32-aligned buckets via `smart_resize`), overriding `--resolution` / `--width` / `--height`.
+Use `--max_images 1` to cap a run at one generated image (default: 10), for example when comparing single-image inference times. A prompt can still return text without an image.
+
+Use `--width` and `--height` for an exact output size, or use `--bucket` and `--aspect_ratio` to calculate it. With no CLI size options, a sample with input images uses the first image's aspect ratio. The script resizes as needed for an area of 262,144 to 2,097,152 pixels and aligns both dimensions to multiples of 32. Text-only samples fall back to `4m` at `9:16` (1536 × 2720).
 
 ### 1) Single sample, text prompt only
 ```bash
 python examples/interleave/inference.py \
   --model_path sensenova/SenseNova-U1-8B-MoT \
   --prompt "I want to learn how to cook tomato and egg stir-fry. Please give me a beginner-friendly illustrated tutorial." \
-  --resolution "16:9" \
+  --bucket 4m --aspect_ratio 16:9 \
   --output_dir outputs/interleave/text \
   --stem demo_text
 ```
@@ -284,7 +299,7 @@ python examples/interleave/inference.py \
 
 ### 3) Batched samples from JSONL
 
-Each line is one sample:
+Each line is one sample. A `width` and `height` pair overrides the default or CLI size for text-only samples and for image-conditioned samples with a CLI size selection. Use `--seed` to set the seed for the run.
 
 ```json
 {"prompt": "..."}
@@ -295,12 +310,11 @@ Each line is one sample:
 python examples/interleave/inference.py \
     --model_path sensenova/SenseNova-U1-8B-MoT \
     --jsonl examples/interleave/data/samples.jsonl \
-    --resolution "16:9" \
+    --bucket 4m --aspect_ratio 16:9 \
     --output_dir outputs/interleave/jsonl
 ```
 
-See [`interleave/data/samples.jsonl`](./interleave/data/samples.jsonl) for a
-two-sample starter (one text-only, one image-conditioned).
+See [`interleave/data/samples.jsonl`](./interleave/data/samples.jsonl) for a batch with both text-only and image-conditioned samples.
 
 ## Visual Understanding (VQA)
 

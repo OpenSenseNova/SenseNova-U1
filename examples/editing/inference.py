@@ -13,17 +13,23 @@ from PIL import Image
 import sensenova_u1
 from sensenova_u1.models.neo_unify.utils import smart_resize
 from sensenova_u1.utils import (
+    DEFAULT_FAST_ACTIVATION_RESERVE_GIB,
+    DEFAULT_FAST_VRAM_FRACTION,
+    DEFAULT_FAST_VRAM_HEADROOM_GIB,
     DEFAULT_IMAGE_PATCH_SIZE,
     DEFAULT_VRAM_MODE,
     InferenceProfiler,
     add_offload_args,
     best_available_device,
     load_and_merge_lora_weight_from_safetensors,
-    load_model_and_tokenizer,
+    load_model_and_tokenizer_for_format,
     make_offload_ctx,
     save_compare,
+    vram_mode_keeps_generation_resident,
     vram_mode_to_prefetch_count,
 )
+from sensenova_u1.utils.resolutions import add_resolution_args, print_output_size, resolve_cli_image_size
+from sensenova_u1_5.edit.edit_pe import enhance_edit_prompt
 
 NORM_MEAN = (0.5, 0.5, 0.5)
 NORM_STD = (0.5, 0.5, 0.5)
@@ -173,6 +179,29 @@ def _explicit_size_from_sample(sample: dict) -> tuple[int, int] | None:
     return None
 
 
+def _maybe_enhance_edit_prompt(
+    image_paths: Sequence[str | Path],
+    prompt: str,
+    *,
+    enabled: bool,
+    print_result: bool,
+    model: str,
+) -> str:
+    """Rewrite an edit prompt with ``edit_pe`` when enabled."""
+    if not enabled:
+        return prompt
+
+    enhanced = enhance_edit_prompt(
+        image_paths,
+        prompt,
+        model=model,
+    )
+    if print_result:
+        print(f"[edit_pe] original : {prompt}")
+        print(f"[edit_pe] enhanced : {enhanced}")
+    return enhanced
+
+
 class SenseNovaU1Editing:
     """Thin wrapper calling ``model.it2i_generate`` on top of ``AutoModel``."""
 
@@ -181,16 +210,26 @@ class SenseNovaU1Editing:
         model_path: str,
         device: str = "cuda",
         dtype: torch.dtype = torch.bfloat16,
+        model_format: str = "auto",
         gguf_checkpoint: str | None = None,
         device_map: str | None = None,
         max_memory: str | None = None,
         vram_mode: str = DEFAULT_VRAM_MODE,
+        fast_vram_fraction: float = DEFAULT_FAST_VRAM_FRACTION,
+        fast_vram_headroom_gib: float = DEFAULT_FAST_VRAM_HEADROOM_GIB,
+        fast_activation_reserve_gib: float = DEFAULT_FAST_ACTIVATION_RESERVE_GIB,
+        fast_vram_budget_gib: float | None = None,
     ) -> None:
         self.device = device
         self.vram_mode = vram_mode
         self.prefetch_count = vram_mode_to_prefetch_count(vram_mode)
-        self.model, self.tokenizer = load_model_and_tokenizer(
+        self.fast_vram_fraction = fast_vram_fraction
+        self.fast_vram_headroom_gib = fast_vram_headroom_gib
+        self.fast_activation_reserve_gib = fast_activation_reserve_gib
+        self.fast_vram_budget_gib = fast_vram_budget_gib
+        self.model, self.tokenizer = load_model_and_tokenizer_for_format(
             model_path,
+            model_format=model_format,
             dtype=dtype,
             device=device,
             gguf_checkpoint=gguf_checkpoint,
@@ -215,7 +254,16 @@ class SenseNovaU1Editing:
         think_mode: bool = False,
         seed: int = 0,
     ) -> tuple[list[Image.Image], str]:
-        with make_offload_ctx(self.model, self.prefetch_count, self.device) as offloaded:
+        with make_offload_ctx(
+            self.model,
+            self.prefetch_count,
+            self.device,
+            keep_generation_resident=vram_mode_keeps_generation_resident(self.vram_mode),
+            fast_vram_fraction=self.fast_vram_fraction,
+            fast_vram_headroom_gib=self.fast_vram_headroom_gib,
+            fast_activation_reserve_gib=self.fast_activation_reserve_gib,
+            fast_vram_budget_gib=self.fast_vram_budget_gib,
+        ) as offloaded:
             output = offloaded.it2i_generate(
                 self.tokenizer,
                 prompt,
@@ -275,8 +323,8 @@ def parse_args() -> argparse.Namespace:
         "--jsonl",
         help='JSONL file, one sample per line. Required: {"prompt": str, '
         '"image": str | list[str]}. Optional: {"width": int, "height": int, '
-        '"seed": int, "type": str}. When "width" and "height" are both '
-        "present they override --width / --height for that sample.",
+        '"type": str}. When "width" and "height" are both '
+        "present they set the output size for that sample.",
     )
 
     p.add_argument(
@@ -289,24 +337,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--output", default="output.png", help="Output path when using --prompt.")
     p.add_argument("--output_dir", default="outputs", help="Output directory when using --jsonl.")
 
-    p.add_argument(
-        "--width",
-        type=int,
-        default=None,
-        help=(
-            "Explicit output width in pixels. Must be given together with --height, "
-            f"and must be a multiple of {_IMAGE_GRID_FACTOR}. "
-            "When both --width and --height are omitted the output resolution is "
-            "derived from the first input image: aspect ratio preserved, total "
-            "pixels normalized to --target_pixels."
-        ),
-    )
-    p.add_argument(
-        "--height",
-        type=int,
-        default=None,
-        help=f"Explicit output height in pixels. See --width. Must be a multiple of {_IMAGE_GRID_FACTOR}.",
-    )
+    add_resolution_args(p)
     p.add_argument(
         "--target_pixels",
         type=int,
@@ -314,9 +345,9 @@ def parse_args() -> argparse.Namespace:
         help=(
             f"Target pixel count for the auto-derived output resolution "
             f"(default: {DEFAULT_TARGET_PIXELS} = 2048*2048). The first input "
-            "image's aspect ratio is preserved and H*W is rescaled to match "
-            f"this target, which is a multiple of {_IMAGE_GRID_FACTOR}. "
-            "Ignored when --width / --height are given."
+            "image's aspect ratio is retained approximately while rescaling toward the target "
+            f"and aligning both dimensions to multiples of {_IMAGE_GRID_FACTOR}. "
+            "Applies when the output size is derived from the first input image."
         ),
     )
     p.add_argument(
@@ -378,10 +409,7 @@ def parse_args() -> argparse.Namespace:
         "--seed",
         type=int,
         default=DEFAULT_SEED,
-        help=(
-            f"Random seed for reproducible sampling (default: {DEFAULT_SEED}). "
-            "In --jsonl mode, a per-sample `seed` field in the JSONL overrides this."
-        ),
+        help=f"Random seed for each sample in this run (default: {DEFAULT_SEED}).",
     )
 
     p.add_argument(
@@ -393,6 +421,15 @@ def parse_args() -> argparse.Namespace:
         "--dtype",
         default="bfloat16",
         choices=["bfloat16", "float16", "float32"],
+    )
+    p.add_argument(
+        "--model_format",
+        default="auto",
+        choices=["auto", "bf16", "fp8", "int8-convrot", "gguf"],
+        help=(
+            "Native checkpoint format. 'auto' detects SenseNova native INT8/FP8 metadata "
+            "and leaves ordinary HF/Safetensors checkpoints on the standard loader."
+        ),
     )
     add_offload_args(p)
     p.add_argument(
@@ -435,6 +472,33 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     p.add_argument(
+        "--use_edit_pe",
+        "--use-edit-pe",
+        dest="use_edit_pe",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            "Enhance each edit instruction with src/sensenova_u1_5/edit/edit_pe.py "
+            "before inference. The enhancer receives the ordered input image paths "
+            "and requires OPENAI_API_KEY. Disabled by default; enable with "
+            "--use-edit-pe."
+        ),
+    )
+    p.add_argument(
+        "--print_edit_pe",
+        "--print-edit-pe",
+        dest="print_edit_pe",
+        action="store_true",
+        help="With --use_edit_pe: print the original and enhanced edit prompts.",
+    )
+    p.add_argument(
+        "--edit_pe_model",
+        "--edit-pe-model",
+        dest="edit_pe_model",
+        default="gpt-5.5",
+        help="Backend model used by edit_pe (default: gpt-5.5).",
+    )
+    p.add_argument(
         "--compare",
         action="store_true",
         help=(
@@ -450,13 +514,9 @@ def parse_args() -> argparse.Namespace:
         p.error("--prompt requires at least one --image.")
     if args.jsonl is not None and args.image:
         p.error("--image is only valid with --prompt; in --jsonl mode, put 'image' in the JSONL.")
-    if (args.width is None) != (args.height is None):
-        p.error("--width and --height must be given together (or both omitted).")
-    if args.width is not None:
-        if args.width % _IMAGE_GRID_FACTOR or args.height % _IMAGE_GRID_FACTOR:
-            p.error(
-                f"--width / --height must each be a multiple of {_IMAGE_GRID_FACTOR} (got {args.width}x{args.height})."
-            )
+    if args.print_edit_pe and not args.use_edit_pe:
+        p.error("--print_edit_pe requires --use_edit_pe.")
+    args.image_size = resolve_cli_image_size(p, args)
     return args
 
 
@@ -473,8 +533,13 @@ def main() -> None:
         device=args.device,
         config={
             "vram_mode": args.vram_mode,
+            "fast_vram_fraction": args.fast_vram_fraction,
+            "fast_vram_headroom_gib": args.fast_vram_headroom_gib,
+            "fast_activation_reserve_gib": args.fast_activation_reserve_gib,
+            "fast_vram_budget_gib": args.fast_vram_budget_gib,
             "attn_backend": sensenova_u1.effective_attn_backend(),
             "dtype": args.dtype,
+            "model_format": args.model_format,
             "gguf": args.gguf_checkpoint,
         },
     )
@@ -484,10 +549,15 @@ def main() -> None:
             args.model_path,
             device=args.device,
             dtype=dtype,
+            model_format=args.model_format,
             gguf_checkpoint=args.gguf_checkpoint,
             device_map=args.device_map,
             max_memory=args.max_memory,
             vram_mode=args.vram_mode,
+            fast_vram_fraction=args.fast_vram_fraction,
+            fast_vram_headroom_gib=args.fast_vram_headroom_gib,
+            fast_activation_reserve_gib=args.fast_activation_reserve_gib,
+            fast_vram_budget_gib=args.fast_vram_budget_gib,
         )
 
     if args.lora_path is not None:
@@ -495,9 +565,15 @@ def main() -> None:
         engine.model = load_and_merge_lora_weight_from_safetensors(engine.model, args.lora_path)
 
     cfg_interval = tuple(args.cfg_interval)
-    cli_explicit_size: tuple[int, int] | None = (args.width, args.height) if args.width is not None else None
 
     if args.prompt is not None:
+        prompt = _maybe_enhance_edit_prompt(
+            args.image,
+            args.prompt,
+            enabled=args.use_edit_pe,
+            print_result=args.print_edit_pe,
+            model=args.edit_pe_model,
+        )
         input_max_pixels = _resolve_input_max_pixels(args.input_max_pixels, len(args.image))
         _print_input_resize_hint(
             len(args.image), input_max_pixels, args.input_max_pixels or "model-default", args.do_resize
@@ -505,13 +581,14 @@ def main() -> None:
         images = [_load_input_image(p, do_resize=args.do_resize, input_max_pixels=input_max_pixels) for p in args.image]
         w, h = _resolve_output_size(
             images,
-            explicit=cli_explicit_size,
+            explicit=args.image_size,
             target_pixels=args.target_pixels,
         )
         # _set_seed(args.seed)
+        print_output_size(w, h)
         with profiler.time_generate(w, h, args.batch_size):
             outputs, think_text = engine.edit(
-                args.prompt,
+                prompt,
                 images,
                 image_size=(w, h),
                 cfg_scale=args.cfg_scale,
@@ -532,7 +609,7 @@ def main() -> None:
             think_path.write_text(think_text, encoding="utf-8")
             print(f"[saved] {think_path}")
         if args.compare:
-            save_compare(out_path, images, outputs[0], args.prompt)
+            save_compare(out_path, images, outputs[0], prompt)
         profiler.report()
         return
 
@@ -550,6 +627,13 @@ def main() -> None:
 
     for i, sample in enumerate(tqdm(samples, desc="Editing")):
         paths = _coerce_image_paths(sample["image"])
+        prompt = _maybe_enhance_edit_prompt(
+            paths,
+            sample["prompt"],
+            enabled=args.use_edit_pe,
+            print_result=args.print_edit_pe,
+            model=args.edit_pe_model,
+        )
         sample_input_max_pixels = sample.get("input_max_pixels", args.input_max_pixels)
         sample_do_resize = _coerce_bool(sample.get("do_resize", args.do_resize))
         input_max_pixels = _resolve_input_max_pixels(str(sample_input_max_pixels), len(paths))
@@ -562,13 +646,14 @@ def main() -> None:
         images = [_load_input_image(p, do_resize=sample_do_resize, input_max_pixels=input_max_pixels) for p in paths]
         w, h = _resolve_output_size(
             images,
-            explicit=_explicit_size_from_sample(sample) or cli_explicit_size,
+            explicit=_explicit_size_from_sample(sample) or args.image_size,
             target_pixels=args.target_pixels,
         )
         # _set_seed(int(sample.get("seed", args.seed)))
+        print_output_size(w, h, sample_number=i + 1)
         with profiler.time_generate(w, h, 1):
             outputs, think_text = engine.edit(
-                sample["prompt"],
+                prompt,
                 images,
                 image_size=(w, h),
                 cfg_scale=args.cfg_scale,
@@ -589,7 +674,7 @@ def main() -> None:
             think_path = sample_out.with_suffix(".think.txt")
             think_path.write_text(think_text, encoding="utf-8")
         if args.compare:
-            save_compare(sample_out, images, outputs[0], sample["prompt"])
+            save_compare(sample_out, images, outputs[0], prompt)
 
     profiler.report()
 

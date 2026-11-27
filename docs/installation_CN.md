@@ -1,24 +1,48 @@
-# 安装指南（Transformers 推理）
+# 安装指南
 
-本指南介绍如何搭建 Python 环境，以使用 `transformers` 后端在本地运行 SenseNova-U1。
+本指南介绍使用 `transformers` 后端在本地运行 SenseNova-U1 和 U1.5 所需的 Python 环境。
+
+> 仓库根目录是**推理项目**。训练在 [`training/`](../training/README.md) 下维护独立的项目、
+> 锁文件和虚拟环境；不要把两套依赖安装到同一个环境中。
 
 > **软件版本：** Python 3.11、torch 2.8、CUDA 12.8（cu128）。如果本机驱动需要其他 CUDA 版本，请相应修改 `pyproject.toml` 中的 index URL。
 
-我们推荐使用 [**uv**](https://docs.astral.sh/uv/) 管理 Python 环境。
+使用 [**uv**](https://docs.astral.sh/uv/) 和仓库中的 `uv.lock` 安装参考环境。
 
 > uv 安装指南：<https://docs.astral.sh/uv/getting-started/installation/>
+
+参考环境：
+
+| 组件 | 版本或范围 |
+| --- | --- |
+| 操作系统 | Linux |
+| Python | 3.11 |
+| PyTorch | 2.8 |
+| CUDA wheel | cu128 |
+| 运行模式 | 使用 offload 时选 `balanced` 或 `low` |
+
+下载权重前可以先检查环境：
+
+```bash
+python - <<'PY'
+import torch
+print("torch:", torch.__version__)
+print("cuda available:", torch.cuda.is_available())
+print("device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "none")
+PY
+```
 
 ## 1. 克隆仓库
 
 ```bash
-git clone https://github.com/OpenSenseNova/SenseNova-U1.git
+git clone --depth 1 https://github.com/OpenSenseNova/SenseNova-U1.git
 cd SenseNova-U1
 ```
 
 ## 2. 使用 uv 安装依赖
 
 ```bash
-uv sync
+uv --project . sync --locked
 source .venv/bin/activate
 ```
 
@@ -27,7 +51,7 @@ source .venv/bin/activate
 > **较旧的 NVIDIA 驱动：** 默认 index 对应 CUDA 12.8。若驱动不支持 cu128，请先将
 > `pyproject.toml` 中的 `[tool.uv.sources]` / `[[tool.uv.index]]` 改为例如
 > `https://download.pytorch.org/whl/cu126`（并同步调整 torch / torchvision 的固定版本），
-> 再执行 `uv sync`。
+> 再执行 `uv lock` 和 `uv --project . sync --locked`。
 
 ## 可选：flash-attn
 
@@ -35,8 +59,10 @@ source .venv/bin/activate
 
 ```bash
 # (a) 通过 PyPI 从源码编译
-uv sync --extra flash
+uv --project . sync --locked --extra flash
 
 # (b) 安装与当前 torch + Python 匹配的预编译 CUDA wheel
 uv pip install /path/to/flash_attn-2.8.3+cu12torch28cxx11abitrue-cp311-cp311-*.whl
 ```
+
+激活环境后，选择对应的模型指南：[U1.5](u1.5_model_CN.md)、[U1.5 Preview](u1.5_preview_CN.md#运行-u15-preview)、[U1 信息图](u1_infographic_model_CN.md#运行信息图-v3)或[原版 U1](u1_model_CN.md)。各页分别提供运行命令和案例入口。

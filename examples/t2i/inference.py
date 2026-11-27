@@ -11,48 +11,31 @@ from PIL import Image
 
 import sensenova_u1
 from sensenova_u1.utils import (
+    DEFAULT_FAST_ACTIVATION_RESERVE_GIB,
+    DEFAULT_FAST_VRAM_FRACTION,
+    DEFAULT_FAST_VRAM_HEADROOM_GIB,
     DEFAULT_IMAGE_PATCH_SIZE,
     DEFAULT_VRAM_MODE,
     InferenceProfiler,
     add_offload_args,
     best_available_device,
     load_and_merge_lora_weight_from_safetensors,
-    load_model_and_tokenizer,
+    load_model_and_tokenizer_for_format,
     make_offload_ctx,
+    vram_mode_keeps_generation_resident,
     vram_mode_to_prefetch_count,
+)
+from sensenova_u1.utils.resolutions import (
+    add_resolution_args,
+    calculate_image_size,
+    print_output_size,
+    resolve_cli_image_size,
 )
 
 NORM_MEAN = (0.5, 0.5, 0.5)
 NORM_STD = (0.5, 0.5, 0.5)
 
 DEFAULT_SEED = 42
-
-
-SUPPORTED_RESOLUTIONS: dict[str, tuple[int, int]] = {
-    "1:1": (2048, 2048),
-    "16:9": (2720, 1536),
-    "9:16": (1536, 2720),
-    "3:2": (2496, 1664),
-    "2:3": (1664, 2496),
-    "4:3": (2368, 1760),
-    "3:4": (1760, 2368),
-    "1:2": (1440, 2880),
-    "2:1": (2880, 1440),
-    "1:3": (1152, 3456),
-    "3:1": (3456, 1152),
-}
-
-DEFAULT_WIDTH, DEFAULT_HEIGHT = SUPPORTED_RESOLUTIONS["1:1"]
-
-
-def _warn_if_unsupported(width: int, height: int) -> None:
-    if (width, height) in SUPPORTED_RESOLUTIONS.values():
-        return
-    buckets = ", ".join(f"{r}->{w}x{h}" for r, (w, h) in SUPPORTED_RESOLUTIONS.items())
-    print(
-        f"[warn] ({width}x{height}) is outside the trained resolution set; "
-        f"quality may degrade. Supported buckets: {buckets}"
-    )
 
 
 def _denorm(x: torch.Tensor) -> torch.Tensor:
@@ -81,17 +64,27 @@ class SenseNovaU1T2I:
         model_path: str,
         device: str = "cuda",
         dtype: torch.dtype = torch.bfloat16,
+        model_format: str = "auto",
         gguf_checkpoint: str | None = None,
         vram_mode: str = DEFAULT_VRAM_MODE,
         device_map: str | None = None,
         max_memory: str | None = None,
+        fast_vram_fraction: float = DEFAULT_FAST_VRAM_FRACTION,
+        fast_vram_headroom_gib: float = DEFAULT_FAST_VRAM_HEADROOM_GIB,
+        fast_activation_reserve_gib: float = DEFAULT_FAST_ACTIVATION_RESERVE_GIB,
+        fast_vram_budget_gib: float | None = None,
     ) -> None:
         self.device = device
         self._last_think_text: str = ""
         self.vram_mode = vram_mode
         self.prefetch_count = vram_mode_to_prefetch_count(vram_mode)
-        self.model, self.tokenizer = load_model_and_tokenizer(
+        self.fast_vram_fraction = fast_vram_fraction
+        self.fast_vram_headroom_gib = fast_vram_headroom_gib
+        self.fast_activation_reserve_gib = fast_activation_reserve_gib
+        self.fast_vram_budget_gib = fast_vram_budget_gib
+        self.model, self.tokenizer = load_model_and_tokenizer_for_format(
             model_path,
+            model_format=model_format,
             dtype=dtype,
             device=device,
             gguf_checkpoint=gguf_checkpoint,
@@ -102,7 +95,16 @@ class SenseNovaU1T2I:
 
     def _offload_ctx(self):
         """Wrap ``self.model`` for layer offload, or pass through when off."""
-        return make_offload_ctx(self.model, self.prefetch_count, self.device)
+        return make_offload_ctx(
+            self.model,
+            self.prefetch_count,
+            self.device,
+            keep_generation_resident=vram_mode_keeps_generation_resident(self.vram_mode),
+            fast_vram_fraction=self.fast_vram_fraction,
+            fast_vram_headroom_gib=self.fast_vram_headroom_gib,
+            fast_activation_reserve_gib=self.fast_activation_reserve_gib,
+            fast_vram_budget_gib=self.fast_vram_budget_gib,
+        )
 
     @property
     def last_think_text(self) -> str:
@@ -113,7 +115,7 @@ class SenseNovaU1T2I:
     def generate(
         self,
         prompt: str,
-        image_size: tuple[int, int] = (DEFAULT_WIDTH, DEFAULT_HEIGHT),
+        image_size: tuple[int, int] = calculate_image_size(),
         cfg_scale: float = 4.0,
         cfg_norm: str = "none",
         timestep_shift: float = 3.0,
@@ -122,6 +124,7 @@ class SenseNovaU1T2I:
         batch_size: int = 1,
         seed: int = 0,
         think_mode: bool = False,
+        cfg_batching: bool = True,
     ) -> list[Image.Image]:
         with self._offload_ctx() as offloaded:
             out = offloaded.t2i_generate(
@@ -136,6 +139,7 @@ class SenseNovaU1T2I:
                 batch_size=batch_size,
                 seed=seed,
                 think_mode=think_mode,
+                cfg_batching=cfg_batching,
             )
         if think_mode:
             tensor, think_text = out
@@ -150,7 +154,7 @@ def _resolve_size(sample: dict, default_width: int, default_height: int) -> tupl
     """Pick output (W, H) for a sample.
 
     If the sample JSON provides ``width`` and ``height`` they take precedence.
-    Otherwise fall back to the CLI defaults (``--width`` / ``--height``).
+    Otherwise use the CLI output size.
     """
     if "width" in sample and "height" in sample:
         return int(sample["width"]), int(sample["height"])
@@ -183,7 +187,7 @@ def parse_args() -> argparse.Namespace:
         "--lora_path",
         required=False,
         default=None,
-        help="HuggingFace Hub id or a local path to a lora model.",
+        help="Local path to a LoRA .safetensors file (download Hub weights first).",
     )
 
     src = p.add_mutually_exclusive_group(required=True)
@@ -191,29 +195,20 @@ def parse_args() -> argparse.Namespace:
     src.add_argument(
         "--jsonl",
         help='JSONL file, one sample per line. Required: {"prompt": ...}. '
-        'Optional: {"width": W, "height": H, "seed": S}.',
+        'Optional: {"width": W, "height": H, "seed": S}. '
+        "A width and height pair overrides the CLI output size for that sample.",
     )
 
     p.add_argument("--output", default="output.png", help="Output path when using --prompt.")
     p.add_argument("--output_dir", default="outputs", help="Output directory when using --jsonl.")
 
-    p.add_argument(
-        "--width",
-        type=int,
-        default=DEFAULT_WIDTH,
-        help=(
-            f"Output image width (default: {DEFAULT_WIDTH}). For --jsonl, this is the "
-            "fallback when a sample does not specify its own width/height. "
-            f"Trained buckets: {sorted(set(SUPPORTED_RESOLUTIONS.values()))}."
-        ),
-    )
-    p.add_argument(
-        "--height",
-        type=int,
-        default=DEFAULT_HEIGHT,
-        help=f"Output image height (default: {DEFAULT_HEIGHT}). See --width for supported values.",
-    )
+    add_resolution_args(p)
     p.add_argument("--cfg_scale", type=float, default=4.0)
+    p.add_argument(
+        "--no_cfg_batching",
+        action="store_true",
+        help="Run CFG branches serially to minimize activation memory or reproduce the serial path.",
+    )
     p.add_argument(
         "--cfg_norm",
         default="none",
@@ -253,6 +248,15 @@ def parse_args() -> argparse.Namespace:
         "--dtype",
         default="bfloat16",
         choices=["bfloat16", "float16", "float32"],
+    )
+    p.add_argument(
+        "--model_format",
+        default="auto",
+        choices=["auto", "bf16", "fp8", "int8-convrot", "gguf"],
+        help=(
+            "Native checkpoint format. 'auto' detects the SenseNova native INT8/FP8 metadata "
+            "and leaves ordinary HF/Safetensors checkpoints on the standard loader."
+        ),
     )
     add_offload_args(p)
     p.add_argument(
@@ -324,7 +328,9 @@ def parse_args() -> argparse.Namespace:
         help="With --think: also print the reasoning block to stdout.",
     )
 
-    return p.parse_args()
+    args = p.parse_args()
+    args.image_size = resolve_cli_image_size(p, args)
+    return args
 
 
 def _build_enhancer(args: argparse.Namespace):
@@ -366,6 +372,7 @@ def _maybe_enhance(enhancer, loop, prompt: str, *, verbose: bool) -> str:
 
 def main() -> None:
     args = parse_args()
+    width, height = args.image_size or calculate_image_size()
 
     dtype = {"bfloat16": torch.bfloat16, "float16": torch.float16, "float32": torch.float32}[args.dtype]
 
@@ -377,8 +384,13 @@ def main() -> None:
         device=args.device,
         config={
             "vram_mode": args.vram_mode,
+            "fast_vram_fraction": args.fast_vram_fraction,
+            "fast_vram_headroom_gib": args.fast_vram_headroom_gib,
+            "fast_activation_reserve_gib": args.fast_activation_reserve_gib,
+            "fast_vram_budget_gib": args.fast_vram_budget_gib,
             "attn_backend": sensenova_u1.effective_attn_backend(),
             "dtype": args.dtype,
+            "model_format": args.model_format,
             "gguf": args.gguf_checkpoint,
         },
     )
@@ -390,10 +402,15 @@ def main() -> None:
                 args.model_path,
                 device=args.device,
                 dtype=dtype,
+                model_format=args.model_format,
                 gguf_checkpoint=args.gguf_checkpoint,
                 vram_mode=args.vram_mode,
                 device_map=args.device_map,
                 max_memory=args.max_memory,
+                fast_vram_fraction=args.fast_vram_fraction,
+                fast_vram_headroom_gib=args.fast_vram_headroom_gib,
+                fast_activation_reserve_gib=args.fast_activation_reserve_gib,
+                fast_vram_budget_gib=args.fast_vram_budget_gib,
             )
         if args.lora_path is not None:
             print(f"load lora {args.lora_path}")
@@ -403,11 +420,11 @@ def main() -> None:
 
         if args.prompt is not None:
             prompt = _maybe_enhance(enhancer, loop, args.prompt, verbose=args.print_enhance)
-            _warn_if_unsupported(args.width, args.height)
-            with profiler.time_generate(args.width, args.height, args.batch_size):
+            print_output_size(width, height)
+            with profiler.time_generate(width, height, args.batch_size):
                 images = engine.generate(
                     prompt,
-                    image_size=(args.width, args.height),
+                    image_size=(width, height),
                     cfg_scale=args.cfg_scale,
                     cfg_norm=args.cfg_norm,
                     timestep_shift=args.timestep_shift,
@@ -416,6 +433,7 @@ def main() -> None:
                     batch_size=args.batch_size,
                     seed=args.seed,
                     think_mode=args.think,
+                    cfg_batching=not args.no_cfg_batching,
                 )
             _save_images(images, Path(args.output))
             if args.think:
@@ -445,11 +463,11 @@ def main() -> None:
                 return x
 
         for i, sample in enumerate(tqdm(samples, desc="T2I")):
-            w, h = _resolve_size(sample, args.width, args.height)
-            _warn_if_unsupported(w, h)
+            w, h = _resolve_size(sample, width, height)
             seed_i = int(sample.get("seed", args.seed))
             think_i = bool(sample["think"]) if "think" in sample else args.think
             prompt = _maybe_enhance(enhancer, loop, sample["prompt"], verbose=args.print_enhance)
+            print_output_size(w, h, sample_number=i + 1)
             with profiler.time_generate(w, h, 1):
                 images = engine.generate(
                     prompt,
@@ -462,6 +480,7 @@ def main() -> None:
                     batch_size=1,
                     seed=seed_i,
                     think_mode=think_i,
+                    cfg_batching=not args.no_cfg_batching,
                 )
             tag = sample.get("type")
             stem = f"{i + 1:04d}" + (f"_{tag}" if tag else "") + f"_{w}x{h}.png"

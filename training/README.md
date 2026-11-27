@@ -1,8 +1,8 @@
 # SenseNova-U1
 
-> Training code for **SenseNova-U1**.
+> Training code for **SenseNova-U1** and **SenseNova-U1.5 Preview**.
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](../LICENSE)
 
 ## Repository layout
 
@@ -11,7 +11,7 @@
 ├── train_sensenovau1.py           # entry point
 ├── configs/sensenovavl_qwen3_gen/ # 8B + A3B training configs (env-var driven)
 ├── shell/                         # torchrun launchers
-│   └── train_u1/{8B,A3B}.sh       # per-model env-var presets + torchrun call
+│   └── train_u1/{8B,A3B,U1.5_8B}.sh # per-model env-var presets + torchrun call
 ├── sensenovalm/                   # training framework (derived from InternEvo)
 │   ├── core/                      # trainer, scheduler, parallel context
 │   ├── checkpoint/                # save/resume, HF-format conversion
@@ -32,29 +32,60 @@
 
 ### Requirements
 
-- Python 3.10+
-- PyTorch 2.5+ — full list in [`requirements.txt`](requirements.txt)
+- Python 3.10–3.12
+- PyTorch 2.5.1 + CUDA 12.4
+- Transformers 4.43.x
 
-**Minimum hardware (as shipped — `shell/train_u1/{8B,A3B}.sh` defaults):**
+Training is an independent Python project. Its [`pyproject.toml`](pyproject.toml),
+[`uv.lock`](uv.lock), `.venv`, and CUDA wheel index are separate from the
+inference project at the repository root.
+
+**Minimum hardware (as shipped — `shell/train_u1/{8B,A3B,U1.5_8B}.sh` defaults):**
 
 | Model | GPUs (minimum) | HBM / GPU | Why |
 |---|---|---|---|
 | `8B.sh` (dense) | **1 × 8** | 80 GB | `wp=8 × tp=1 × pp=1 = 8` ranks; `seq_len=28672`, `num_imgs=144` |
+| `U1.5_8B.sh` (pixel-head PT) | **1 × 8** | 80 GB | Same topology; `seq_len=8192`, up to 1024² generation |
 | `A3B.sh` (MoE)  | **2 × 8** | 80 GB | `wp=8 × tp=2 × pp=1 = 16` ranks required by ISP; same seq budget |
 
 To fit on smaller setups, reduce `seq_len` / `num_imgs` (memory) and / or
 `wp_size` / `tp_size` (topology) at the top of the launcher.
 
 ```bash
-# install PyTorch matching your CUDA from https://pytorch.org first, then:
-pip install -r requirements.txt
+# From the repository root (recommended):
+uv --directory training sync --locked
+uv --directory training sync --locked --extra flash-build
+uv --directory training sync --locked --extra flash-build --extra flash \
+  --no-build-isolation-package flash-attn
+source training/.venv/bin/activate
+
+# Or run the equivalent commands from training/:
+cd training
+uv sync --locked
+uv sync --locked --extra flash-build
+uv sync --locked --extra flash-build --extra flash \
+  --no-build-isolation-package flash-attn
+source .venv/bin/activate
 ```
 
-> The repo ships training code only.
+The repository's CUDA training configurations set `use_flash_attn=True`, so
+the `flash` extra is required for the shipped launchers. The first two syncs
+install the matching Torch/CUDA environment and Flash Attention's build tools;
+the final sync builds the extension against that environment. You can install a
+compatible prebuilt wheel instead of the final command when one is available.
+
+`pyproject.toml` defines the training dependencies, and `uv.lock` pins the
+reference environment. Repository maintainers can refresh the generated
+requirements files and both projects' locks from the repository root with
+`./scripts/lock_and_export_dependencies.sh`.
+
+Other accelerator kernels such as Apex, `grouped_gemm`, and `deeplink_ext`
+remain configuration-specific and must be installed separately with builds
+matching the training Torch/CUDA environment.
 
 ### Configure your environment
 
-The launchers are plain `torchrun` wrappers — edit `shell/train_u1/{8B,A3B}.sh`
+The launchers are plain `torchrun` wrappers — edit `shell/train_u1/{8B,A3B,U1.5_8B}.sh`
 and set at least:
 
 | Variable | Purpose |
@@ -86,6 +117,9 @@ list of consumers.
 ```bash
 # 8B smoke test — single node, 8 GPUs.
 bash shell/train_u1/8B.sh
+
+# U1.5 8B generation pre-training with the Pixel Shuffle convolution head.
+bash shell/train_u1/U1.5_8B.sh
 
 # A3B requires 2 nodes (wp × tp = 16 ranks under ISP) — run on each node,
 # replacing NODE_RANK / MASTER_ADDR:
@@ -185,7 +219,7 @@ to the training-only surface area.
 
 What's in scope:
 
-- Distributed training of SenseNova-U1 (8B dense and 38B-A3B MoE)
+- Distributed training of SenseNova-U1 (8B dense and 38B-A3B MoE) and U1.5 8B generation PT
 - Mixed task training across the five `type_id` categories above
 - Streaming-resumable data loading with checkpoint state
 - HF-format checkpoint export via [`tools/revert2hf.py`](tools/revert2hf.py)

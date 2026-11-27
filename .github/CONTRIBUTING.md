@@ -22,14 +22,18 @@ pull request, so we can align on scope and design.
    are caught locally before they fail CI:
 
    ```bash
-   uv pip install pre-commit   # or: pip install pre-commit
-   pre-commit install
-   pre-commit run --all-files  # optional: check the whole repo now
+   uv --project . sync --locked --extra dev
+   uv run pre-commit install
+   uv run pre-commit run --all-files  # optional: check the whole repo now
    ```
 
 4. Make your changes, add or update tests where applicable, and ensure
    `pre-commit run --all-files` passes.
 5. Push the branch to your fork and open a pull request against `main`.
+
+## Documentation maintenance
+
+For model, release, or documentation changes, read the repository [agent instructions](../AGENTS.md) and the [model release guide](../docs/contributing/model_release.md) before editing. The release guide is the canonical source for model documentation structure, evidence, bilingual synchronization, and homepage entry points.
 
 ## Pull request checklist
 
