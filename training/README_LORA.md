@@ -618,4 +618,72 @@ Those two-step renders verify dimensions and the execution path only; they
 are not style-quality evidence. The preflight records source hashes, exact
 settings, and results under
 `training/RUN/lora_style/u16_lora_native_area_preflight_20261128_0408`.
-The three new style runs require their own training, stopping, and visual evidence.
+
+### Three native-area style results, 2026-11-28
+
+The three independent 1000-image runs used the native-area policy above,
+repository commit `125deb8e072103dd6de3da81de611d42c98ec72c`, and the pinned
+U1.6 weights. Each ran on eight H100 80 GB GPUs in PAI with verified `HIGHEST`
+priority. Each stopped at **600 optimizer updates** under the declared
+minimum-500 / every-100 / patience-5 / 1% held-out improvement rule, processing
+4800 image-caption records. That is approximately 2.4 passes over the 2000
+bilingual records, not 4800 unique training images. No NaN/Inf updates were
+skipped. All best/last exports passed finite-tensor, checkpoint equivalence,
+native/PEFT export, and sampled native-loader checks.
+
+| Style | SCO job | Best step | Base held-out loss | Best held-out loss | Relative reduction |
+| --- | --- | --- | --- | --- | --- |
+| Dunhuang / apsara | `pt-bpmj0jb2` | 300 | 0.15038434 | 0.14836804 | 1.34% |
+| Cute 3D | `pt-9qqwxi4u` | 600 | 0.08422876 | 0.08022873 | 4.75% |
+| Pen line art | `pt-fj40a8az` | 600 | 0.29168721 | 0.28594992 | 1.97% |
+
+These reductions measure fitting on the fixed holdouts, **not style quality**.
+Training-batch loss fluctuated with images and noise; it did not decrease
+monotonically. The stopping criterion is a measured validation plateau, not a
+claim of a global optimum.
+
+All 24 paired cases per style were visually reviewed against source examples.
+Inference used 50 steps, CFG 4, timestep shift 3, SDPA, no prompt enhancement,
+and matched seeds and native dimensions. There are **168 independently rendered
+image files**: 72 for Dunhuang (base / best-300 / last-600), and 48 each for
+3D and line art, whose best and last checkpoints are identical and reused.
+The qualitative conclusion is **conditional style refinement with content
+tradeoffs**. The base already produces all three broad styles from explicit
+style prompts; loading these adapters is not an unconditional style switch.
+
+- **Dunhuang:** stronger mineral-color decoration, cloud/ribbon contours, and
+  flatter rendering in many cases. Source images also mix mural decoration with
+  dimensional objects, so flatter or cleaner is not always closer to the source.
+  Both seeds of the lotus-planet prompt lose the lotus-shaped celestial object.
+  Step 600 has similar overall style and does not consistently improve on step
+  300; retain step 300 as the validation-selected default.
+- **Cute 3D:** rounder faces/eyes and more toy-like surfaces, with brighter colors.
+  Content errors remain: an extra robot arm in one seed, a sunflower-shaped
+  umbrella becoming an ordinary yellow umbrella, and a missing round bakery
+  window in another case. This is not a universal improvement in fidelity.
+- **Pen line art:** less heavy gray shading and clearer ink contours, paper
+  backgrounds, and accent colors. Some scenes lose too much fur/glass texture;
+  two selective-color cases place color outside the requested object. The source
+  dataset itself contains accent colors and some colorful line drawings, which
+  were retained. The four explicitly monochrome novel renders had no obvious
+  color leakage, but this is not a general monochrome guarantee.
+
+The two seeds per novel/control prompt retained the broad style direction in
+this suite. They do not establish a population-level success rate. Neutral and
+photographic controls largely retained their non-target appearance, so use
+explicit style wording. Splits are disjoint by selected image, not by semantic
+theme; no claim of completely unseen visual concepts is made.
+
+Local evidence (generated artifacts are not committed to Git) is indexed in
+[`results.html`](RUN/lora_style/u16_three_styles_1k_native_20261128/results.html).
+The same suite directory contains `final_verification.json`, source snapshots,
+job manifests, training curves, and the primary visual review. The index links
+the full prompts in each prepared data directory. Individual run directories
+contain `visual_review_independent.json`, render sidecars, all comparison sheets,
+and `adapters/best/lora.safetensors` plus the PEFT export:
+
+```text
+training/RUN/lora_style/u16_dunhuang_apsara_1k_native_20261128_041525/
+training/RUN/lora_style/u16_3d_cute_1k_native_20261128_041525/
+training/RUN/lora_style/u16_bw_lineart_1k_native_20261128_041525/
+```

@@ -80,7 +80,8 @@ def main():
             expected_size = (sample["width"], sample["height"])
             if base.size != expected_size or adapted.size != expected_size:
                 raise ValueError("Comparison image dimensions must match the prompt's width and height")
-            nearest = min(training_images, key=lambda item: np.count_nonzero(dhash(adapted) != item[1]))
+            adapted_hash = dhash(adapted)
+            nearest = min(training_images, key=lambda item: np.count_nonzero(adapted_hash != item[1]))
             records.append(
                 {
                     "id": sample["id"],
@@ -92,7 +93,7 @@ def main():
                         np.abs(np.asarray(base, dtype=np.float32) - np.asarray(adapted, dtype=np.float32)).mean() / 255
                     ),
                     "nearest_training_image_by_dhash": nearest[0],
-                    "nearest_training_dhash_distance": int(np.count_nonzero(dhash(adapted) != nearest[1])),
+                    "nearest_training_dhash_distance": int(np.count_nonzero(adapted_hash != nearest[1])),
                 }
             )
             panels = [None, base, adapted]
