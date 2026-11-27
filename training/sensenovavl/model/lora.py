@@ -26,6 +26,7 @@ from __future__ import annotations
 import fnmatch
 import logging
 import math
+from contextlib import contextmanager
 from typing import List, Optional, Sequence, Tuple
 
 import torch
@@ -107,6 +108,27 @@ class LoRALinear(nn.Module):
 
     def extra_repr(self) -> str:
         return f"r={self.r}, alpha={self.alpha}, scale={self.scale:.3f}"
+
+    def _load_from_state_dict(
+        self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+    ):
+        # Native checkpoints are written before LoRA injection and therefore
+        # store e.g. `wq_mot_gen.weight`, while this wrapper owns
+        # `wq_mot_gen.base.weight`. Translate only this layer's base entries;
+        # wrapped full checkpoints and adapter-only checkpoints already use
+        # the correct names and must retain their existing behavior.
+        for name in self.base.state_dict():
+            native_key = prefix + name
+            wrapped_key = prefix + "base." + name
+            if native_key not in state_dict:
+                continue
+            if wrapped_key in state_dict:
+                error_msgs.append(f"Ambiguous LoRA base weights: both {native_key!r} and {wrapped_key!r} are present")
+            else:
+                state_dict[wrapped_key] = state_dict.pop(native_key)
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
 
     def forward(self, x: torch.Tensor, *args, **kwargs) -> torch.Tensor:
         # Parallel-linear forwards may take extra args (batch_sizes, ...) and
@@ -242,6 +264,31 @@ def lora_state_dict(model: nn.Module) -> dict:
         for name, param in model.state_dict().items()
         if ".lora_A." in name or ".lora_B." in name
     }
+
+
+@contextmanager
+def require_lora_base_weights(model: nn.Module):
+    """Require every wrapped base tensor while loading a full checkpoint.
+
+    The native loader uses ``strict=False`` to allow newly added adapters.
+    Missing frozen base weights, however, must fail instead of silently
+    leaving the previously initialized weights in place. These temporary
+    hooks are deliberately absent during adapter-only restoration.
+    """
+    def check_base_keys(module, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
+        missing = [prefix + name for name in module.state_dict() if prefix + name not in state_dict]
+        if missing:
+            error_msgs.append(f"Full checkpoint is missing LoRA base weights: {missing}")
+
+    handles = []
+    try:
+        for module in model.modules():
+            if isinstance(module, LoRALinear):
+                handles.append(module.base.register_load_state_dict_pre_hook(check_base_keys))
+        yield
+    finally:
+        for handle in handles:
+            handle.remove()
 
 
 def load_lora_state_dict(model: nn.Module, state: dict, strict: bool = True) -> None:

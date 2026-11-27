@@ -130,7 +130,13 @@ def try_load_internevo_ckpt(ckpt_mm, load_info, train_state: TrainState = None):
             if gpc.is_rank_for_log():
                 logger.info(f"[LoRA] restored {len(payload['lora_state_dict'])} adapter tensors from {lora_fp}")
         else:
-            load_model_checkpoint(folder=load_ckpt_folder, model=ckpt_mm.model)
+            if lora_cfg and lora_cfg.get("enabled", False):
+                from sensenovavl.model.lora import require_lora_base_weights
+
+                with require_lora_base_weights(ckpt_mm.model):
+                    load_model_checkpoint(folder=load_ckpt_folder, model=ckpt_mm.model)
+            else:
+                load_model_checkpoint(folder=load_ckpt_folder, model=ckpt_mm.model)
         load_content_str += f"{CheckpointLoadContent.MODEL}, "
 
     if load_content.not_only_load(CheckpointLoadContent.MODEL):
@@ -428,9 +434,6 @@ class CheckpointManager:
 
     def is_now_to_save_ckpt(self, train_state, force=False) -> (bool, CheckpointSaveType, bool):
         save_ckpts, save_type, now_break = False, CheckpointSaveType.NORMAL_CHECKPOINT, False
-        if force:
-            return True, CheckpointSaveType.NORMAL_CHECKPOINT, False
-
         if (
             self.oss_snapshot_freq > 1
             and train_state.step_count > 0
@@ -439,7 +442,8 @@ class CheckpointManager:
             save_ckpts, save_type = True, CheckpointSaveType.SNAPSHOT_CHECKPOINT
 
         if (
-            train_state.step_count > 0
+            force
+            or train_state.step_count > 0
             and train_state.step_count % self.checkpoint_every == 0
             or train_state.step_count == train_state.total_steps
         ):

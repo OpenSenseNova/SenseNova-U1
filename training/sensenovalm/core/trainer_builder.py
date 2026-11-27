@@ -353,6 +353,14 @@ class TrainerBuilder(Trainer):
         )
 
         super().__init__(engine, scheduler)
+        self.lora_evaluator = None
+        self._external_stop_requested = False
+        if kwargs.get("lora_validation_batches") is not None:
+            from sensenovavl.train.lora_validation import HeldoutLoRAEvaluator
+
+            self.lora_evaluator = HeldoutLoRAEvaluator(
+                kwargs["lora_validation_batches"], self.train_state.step_count
+            )
 
     def _setup_time_and_logging(self) -> str:
         current_time = launch_time()
@@ -455,6 +463,9 @@ class TrainerBuilder(Trainer):
         Run InternEvo training loop.
         """
         self.train()
+        if self._evaluate_initial_lora():
+            self._finish_training()
+            return
         train_iter = iter(self.train_dl)
         self.train_start_time = time.perf_counter()
 
@@ -483,7 +494,43 @@ class TrainerBuilder(Trainer):
                 if should_stop:
                     break
 
+        self._finish_training()
+
+    def _evaluate_initial_lora(self):
+        if self.lora_evaluator is None or not self.lora_evaluator.due(self.train_state.step_count):
+            return False
+        result = self.lora_evaluator.evaluate(self, self.train_state.step_count)
+        if self.train_state.step_count > 0:
+            # A resume into a new run/history records its baseline under the new
+            # save folder. Materialize that checkpoint before it can become best.
+            next_batch_count = self.train_state.batch_count
+            try:
+                # load_state_dict already advanced to the next batch, whereas
+                # checkpoint metadata records the last completed batch.
+                self.train_state.batch_count = max(next_batch_count - 1, 0)
+                should_stop = self.ckpt_manager.try_save_checkpoint(
+                    self.train_state, self.sensenovavl_dl_custom_infos, force=True
+                )
+                if should_stop:
+                    self._external_stop_requested = True
+            finally:
+                self.train_state.batch_count = next_batch_count
+            return should_stop or result["validation_plateau"]
+        return False
+
+    def _finish_training(self):
+        if self.lora_evaluator is not None and self.train_state.step_count > self.lora_evaluator.tracker.last_step:
+            # Include the actual final model even when the budget is not an
+            # evaluation multiple, or skipped updates reduced the step count.
+            self.lora_evaluator.evaluate(self, self.train_state.step_count)
+            should_stop = self.ckpt_manager.try_save_checkpoint(
+                self.train_state, self.sensenovavl_dl_custom_infos, force=True
+            )
+            if should_stop:
+                self._external_stop_requested = True
         self.ckpt_manager.wait_async_upload_finish()
+        if self.lora_evaluator is not None:
+            self.lora_evaluator.finish(self, external_stop=getattr(self, "_external_stop_requested", False))
 
     def _maybe_recover_dataloader_worker_failure(self, batch_count: int, train_iter, exc, consecutive_worker_failures):
         if not _is_dataloader_worker_failure(exc):
@@ -606,7 +653,15 @@ class TrainerBuilder(Trainer):
         if gpc.is_rank_for_log():
             timer.log(timer_metrics, logger, rank=gpc.get_global_rank())
 
-        if self.ckpt_manager.try_save_checkpoint(self.train_state, self.sensenovavl_dl_custom_infos):
+        validation_result = None
+        if self.lora_evaluator is not None and self.lora_evaluator.due(self.train_state.step_count):
+            validation_result = self.lora_evaluator.evaluate(self, self.train_state.step_count)
+        if self.ckpt_manager.try_save_checkpoint(
+            self.train_state, self.sensenovavl_dl_custom_infos, force=validation_result is not None
+        ):
+            self._external_stop_requested = True
+            return True, train_iter
+        if validation_result is not None and validation_result["validation_plateau"]:
             return True, train_iter
 
         if batch_count % getattr(gpc.config, "check_model_weight_per_steps", 500) == 0:

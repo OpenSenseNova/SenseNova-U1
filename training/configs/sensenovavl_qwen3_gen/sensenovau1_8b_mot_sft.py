@@ -253,7 +253,7 @@ data = dict(
     train_folder=None,  # SenseNovaVL drives this via data.meta_path
     empty_cache_and_diag_interval=200,
     diag_outlier_ratio=1.1,
-    num_workers=8,
+    num_workers=int(os.environ.get('num_workers', 8)),
     rampup_batch_size="",
     # vision / multimodal
     conv_style=conv_style,

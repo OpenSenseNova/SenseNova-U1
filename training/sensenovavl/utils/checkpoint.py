@@ -2065,20 +2065,33 @@ def load_pretrained_model(model, vit_args, llm_args, model_path):
 
     use_moe = gpc.config.model.use_moe
     moe_location = gpc.config.model.moe_location
+    strict_load = gpc.config.get("strict_pretrained_load", False)
+
+    def check_complete(component, message):
+        if strict_load and (message.missing_keys or message.unexpected_keys):
+            raise RuntimeError(f"Incomplete frozen-base {component} checkpoint: {message}")
 
     # for generation pre-training, we will randomly initialize the vision embeddings
     # if len(state_dict_fm_modules) > 0:
     if hasattr(model, "vision_model"):
         has_vit_moe = use_moe and moe_location == "vision"
+        # The generic vision initializer seeds its load dictionary with random
+        # model weights, so its returned missing_keys cannot detect omissions.
+        if strict_load and not has_vit_moe:
+            missing_vit = set(model.vision_model.state_dict()) - set(state_dict_vit)
+            if missing_vit:
+                raise RuntimeError(f"Incomplete frozen-base vision checkpoint: {sorted(missing_vit)}")
         message_vit = _load_pretrained_hf_vit(
             model.vision_model, vit_args, state_dict_vit, has_moe=has_vit_moe
         )  # pylint:disable=W0612
+        check_complete("vision", message_vit)
 
         if gpc.is_rank_for_log():
             logger.info(f"load vit: {message_vit}")
 
     if hasattr(model, "mlp1"):
         message_mlp = load_pretrained_mlp(model.mlp1, state_dict=state_dict_mlp)  # pylint:disable=W0612
+        check_complete("mlp1", message_mlp)
         if gpc.is_rank_for_log():
             logger.info(f"load mlp1: {message_mlp}")
 
@@ -2087,14 +2100,15 @@ def load_pretrained_model(model, vit_args, llm_args, model_path):
         message_llm = _load_pretrained_hf_llm(
             model=model.language_model, model_args=llm_args, state_dict=state_dict_llm, has_moe=has_llm_moe
         )
+        check_complete("language model", message_llm)
         if gpc.is_rank_for_log():
             logger.info(f"load llm: {message_llm}")
 
     if hasattr(model, "fm_modules"):
         message_fm_modules = load_pretrained_fm_modules(model.fm_modules, state_dict=state_dict_fm_modules)  # pylint:disable=W0612
+        check_complete("flow-matching modules", message_fm_modules)
         if gpc.is_rank_for_log():
             logger.info(f"load fm_modules: {message_fm_modules}")
 
     sensenovalm_accelerator.empty_cache()
-
 

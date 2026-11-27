@@ -13,6 +13,7 @@ from sensenovalm.initialize import initialize_distributed_env
 from sensenovalm.utils.common import get_current_device, parse_args
 from sensenovavl.data import build_train_loader_with_data_type
 from sensenovavl.train.pipeline import get_model
+from sensenovavl.train.lora_validation import build_lora_validation_batches
 from sensenovavl.utils.utils import init_pil
 
 # global llm logger
@@ -52,6 +53,7 @@ def main(args):
     # initialize the train and validation data loader
     train_dl, dataset_types = build_train_loader_with_data_type()
     val_dls = None
+    lora_validation_batches = build_lora_validation_batches()
 
     # get sensenovavl model
     model = get_model(gpc.config.model, gpc.config.data).to(get_current_device())
@@ -61,6 +63,7 @@ def main(args):
         **vars(args),
         "dataset_types": dataset_types,
         "very_begining_time": very_beginning_time,
+        "lora_validation_batches": lora_validation_batches,
     }
 
     trainer = TrainerBuilder(

@@ -15,8 +15,10 @@
 # Override any env var the same way as ``8B.sh``:
 #   mm_data_path=data/pixar_lora/pixar_style_meta.json bash shell/train_u1/8B_lora.sh
 
-set -e
-cd "$(dirname "$0")/../.."  # repo root
+set -euo pipefail
+TRAINING_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "${TRAIN_WORK_DIR:-${TRAINING_DIR}}"
+PYTHON_BIN="${PYTHON_BIN:-python}"
 
 # ============================ Distributed (torchrun) ============================ #
 export NPROC_PER_NODE=${NPROC_PER_NODE:-8}
@@ -26,7 +28,7 @@ export MASTER_ADDR=${MASTER_ADDR:-127.0.0.1}
 export MASTER_PORT=${MASTER_PORT:-29500}
 
 # ============================ Model & data (placeholders — fill in!) ============================ #
-export CONFIG_NAME="configs/sensenovavl_qwen3_gen/sensenovau1_8b_mot_sft.py"
+export CONFIG_NAME="${TRAINING_DIR}/configs/sensenovavl_qwen3_gen/sensenovau1_8b_mot_sft.py"
 export MODEL_NAME_OR_PATH=${MODEL_NAME_OR_PATH:-"/path/to/SenseNova-U1-8B-MoT-SFT"}
 export VOCAB_FILE=${VOCAB_FILE:-"/path/to/qwen3/tokenizer"}
 export TOKENIZER_PATH=${TOKENIZER_PATH:-"/path/to/qwen3/tokenizer"}
@@ -68,10 +70,10 @@ export max_num_frame=128
 export dynamic_image_version="native_resolution"
 export CONV_STYLE="sensenovalm2-chat-v3"
 export down_sample_ratio=0.5
-export max_pixels=$((1024 * 1024))
-export min_pixels=$((256 * 256))
-export max_pixels_gen=$((512 * 512))
-export min_pixels_gen=$((256 * 256))
+export max_pixels=${max_pixels:-$((1024 * 1024))}
+export min_pixels=${min_pixels:-$((256 * 256))}
+export max_pixels_gen=${max_pixels_gen:-$((512 * 512))}
+export min_pixels_gen=${min_pixels_gen:-$((256 * 256))}
 export LLM_DATA_WEIGHTS=0
 export MM_CC_DATA_WEIGHTS=0
 
@@ -126,16 +128,16 @@ export JOB_NAME=${JOB_NAME:-"sensenovau1_8b_lora_pixar"}
 # export WANDB_API_KEY="<YOUR_WANDB_API_KEY>"
 # export WANDB_PROJECT="neo_unify"
 
-export PYTHONPATH="${PYTHONPATH}:$(pwd)"
+export PYTHONPATH="${TRAINING_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
 
 # ============================ Launch ============================ #
-torchrun \
+"${PYTHON_BIN}" -m torch.distributed.run \
     --nproc_per_node=${NPROC_PER_NODE} \
     --nnodes=${NNODES} \
     --node_rank=${NODE_RANK} \
     --master_addr=${MASTER_ADDR} \
     --master_port=${MASTER_PORT} \
-    train_sensenovau1.py \
+    "${TRAINING_DIR}/train_sensenovau1.py" \
         --config "${CONFIG_NAME}" \
         --launcher torch \
         --seed "${SEED}" \

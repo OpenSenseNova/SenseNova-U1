@@ -51,6 +51,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Iterable, List, Optional
 
@@ -99,8 +100,14 @@ def _build_captioner(mode: str) -> Optional[_BlipCaptioner]:
 # --------------------------------------------------------------------------- #
 # Conversion logic
 # --------------------------------------------------------------------------- #
-def _iter_images(image_dir: Path) -> Iterable[Path]:
-    for root, _, files in os.walk(image_dir):
+def _iter_images(image_dir: Path, excluded_dir: Optional[Path] = None) -> Iterable[Path]:
+    for root, dirs, files in os.walk(image_dir):
+        # Prune before os.walk descends: a nested output directory must never
+        # become an input, including images left over from previous runs.
+        dirs[:] = sorted(
+            name for name in dirs
+            if excluded_dir is None or not (Path(root) / name).resolve().is_relative_to(excluded_dir)
+        )
         for f in sorted(files):
             p = Path(root) / f
             if p.suffix.lower() in IMAGE_EXTENSIONS:
@@ -122,16 +129,28 @@ def _sidecar_caption(image_path: Path) -> Optional[str]:
 
 def _copy_or_link(src: Path, dst: Path, symlink: bool) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists():
-        return
-    if symlink:
-        try:
-            os.symlink(src.resolve(), dst)
-            return
-        except OSError:
-            # Fall through to copy on platforms / filesystems that disallow symlinks.
-            pass
-    shutil.copy2(src, dst)
+    # Refresh existing outputs, including stale/broken symlinks and outputs
+    # created with the other copy mode. Replace the directory entry atomically
+    # so copying over an old symlink never overwrites its original source.
+    fd, temporary_name = tempfile.mkstemp(prefix=f".{dst.name}.", dir=dst.parent)
+    os.close(fd)
+    temporary = Path(temporary_name)
+    try:
+        linked = False
+        if symlink:
+            temporary.unlink()
+            try:
+                os.symlink(src.resolve(), temporary)
+                linked = True
+            except OSError:
+                # Filesystems without symlink support still get fresh copies.
+                pass
+        if not linked:
+            shutil.copy2(src, temporary)
+        os.replace(temporary, dst)
+    finally:
+        if temporary.exists() or temporary.is_symlink():
+            temporary.unlink()
 
 
 def _format_prompt(trigger: str, caption: str) -> str:
@@ -150,8 +169,13 @@ def build_dataset(args: argparse.Namespace) -> None:
     output_dir = Path(args.output_dir).expanduser().resolve()
     if not image_dir.is_dir():
         raise SystemExit(f"--image_dir does not exist or is not a directory: {image_dir}")
+    if image_dir == output_dir:
+        raise SystemExit("--image_dir and --output_dir must be different directories.")
 
     images_out = output_dir / "images"
+    if image_dir.is_relative_to(images_out.resolve()):
+        raise SystemExit("--image_dir must not be inside --output_dir/images; this would overwrite source images.")
+    excluded_dir = output_dir if output_dir.is_relative_to(image_dir) else None
     output_dir.mkdir(parents=True, exist_ok=True)
     images_out.mkdir(parents=True, exist_ok=True)
 
@@ -160,7 +184,7 @@ def build_dataset(args: argparse.Namespace) -> None:
     records: List[dict] = []
     seen = 0
     skipped = 0
-    for src in _iter_images(image_dir):
+    for src in _iter_images(image_dir, excluded_dir=excluded_dir):
         seen += 1
         rel = src.relative_to(image_dir)
         dst = images_out / rel
