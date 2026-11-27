@@ -31,6 +31,134 @@ def training_method(relative_path, class_name, method_name, **namespace):
 
 
 class HeldoutValidationTests(unittest.TestCase):
+    def test_fractional_distributed_token_count_preserves_loss_and_gradient(self):
+        path = MODULE_PATH.parents[1] / "model/sensenovavl_moe_chat/modeling_sensenovavl_chat_mot.py"
+        node = next(
+            node for node in ast.parse(path.read_text()).body if getattr(node, "name", None) == "global_all_reduce_loss"
+        )
+        namespace = {
+            "torch": torch,
+            "dist": torch.distributed,
+            "gpc": types.SimpleNamespace(get_group=lambda mode: "data_group"),
+            "ParallelMode": types.SimpleNamespace(DATA="data"),
+        }
+        exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), namespace)
+        normalize = namespace["global_all_reduce_loss"]
+        rank_features = [torch.tensor([1.0, 2.0]), torch.tensor([3.0, 4.0, 5.0])]
+        losses, gradients = [], []
+
+        def average_count(count, *, op, group):
+            self.assertTrue(count.is_floating_point())
+            self.assertEqual(group, "data_group")
+            self.assertEqual(op, torch.distributed.ReduceOp.AVG)
+            count.fill_(2.5)  # Five tokens across two data ranks: must not truncate to 2.
+
+        with patch("torch.distributed.all_reduce", side_effect=average_count):
+            for features in rank_features:
+                parameter = torch.tensor(2.0, dtype=torch.float64, requires_grad=True)
+                original_count = torch.tensor(features.numel(), dtype=torch.int64)
+                loss = normalize(((features.double() * parameter) ** 2).sum(), original_count)
+                loss.backward()
+                losses.append(loss.detach())
+                gradients.append(parameter.grad)
+                self.assertEqual(original_count.item(), features.numel())
+        parameter = torch.tensor(2.0, dtype=torch.float64, requires_grad=True)
+        reference = ((torch.cat(rank_features).double() * parameter) ** 2).mean()
+        reference.backward()
+        torch.testing.assert_close(torch.stack(losses).mean(), reference.detach())
+        torch.testing.assert_close(torch.stack(gradients).mean(), parameter.grad)
+        # The existing bf16 metric remains bit-identical for equal 2K image areas.
+        numerator = torch.tensor(237.0, dtype=torch.bfloat16)
+        count = torch.tensor(4096)
+        with patch("torch.distributed.all_reduce"):
+            actual = normalize(numerator, count)
+        self.assertEqual(actual.dtype, numerator.dtype)
+        torch.testing.assert_close(actual, numerator / count, rtol=0, atol=0)
+
+    def test_patch_counts_exclude_context_images_and_handle_nonsquare_grids(self):
+        batch = [
+            {
+                "image_grid_hw": [torch.tensor([[2, 8], [4, 3]])],
+                "image_for_gen_flags": [torch.tensor([False, True])],
+            }
+        ]
+        self.assertEqual(validation.validation_patch_count(batch), 12)
+        weights, uniform = validation.validation_batch_weights([[2, 4], [3, 7]])
+        self.assertEqual(weights, [2.5, 5.5])
+        self.assertFalse(uniform)
+        self.assertTrue(validation.validation_batch_weights([[4096, 4096], [4096, 4096]])[1])
+
+    def test_evaluator_weights_unequal_batches_and_ranks_by_total_tokens(self):
+        # Per-rank, per-batch token errors; hand reference is (4+20+6+28)/16 = 3.625.
+        token_errors = [[[1, 3], [2, 4, 6, 8]], [[1, 2, 3], [1, 2, 3, 4, 5, 6, 7]]]
+        patch_counts = [[len(batch) for batch in rank] for rank in token_errors]
+        weights, _ = validation.validation_batch_weights(patch_counts)
+        expected = sum(sum(batch) for rank in token_errors for batch in rank) / sum(map(sum, patch_counts))
+        self.assertEqual(expected, 3.625)
+        contributions = [sum(sum(batch) for batch in rank) / sum(weights) for rank in token_errors]
+        self.assertNotEqual(sum((4 / 2.5, 20 / 5.5, 6 / 2.5, 28 / 5.5)) / 4, expected)
+        for rank in range(2):
+            with tempfile.TemporaryDirectory() as folder:
+                context = types.ModuleType("sensenovalm.core.context")
+                context.ParallelMode = types.SimpleNamespace(DATA="data")
+                context.global_context = types.SimpleNamespace(
+                    get_local_rank=lambda mode: rank, get_global_rank=lambda: 0
+                )
+                model = torch.nn.Linear(1, 1)
+                trainer = types.SimpleNamespace(
+                    model=model,
+                    _engine=types.SimpleNamespace(training=True),
+                    _schedule=types.SimpleNamespace(_hooks=[]),
+                    optimizer=types.SimpleNamespace(skip_grad_reduce=True, submit_bcast_async=lambda **kwargs: None),
+                    ckpt_manager=types.SimpleNamespace(save_ckpt_folder=folder),
+                    eval=model.eval,
+                    execute_schedule=lambda batch, **kwargs: (
+                        None,
+                        {"image_gen_loss_t2i": torch.tensor(sum(token_errors[rank][batch]) / weights[batch])},
+                    ),
+                )
+                cached = {
+                    "batches": [0, 1],
+                    "provenance": {"seed": 2026},
+                    "global_batch_patch_counts": weights,
+                    "uniform_patch_counts": False,
+                }
+
+                def average_rank_contribution(value, *, op):
+                    self.assertAlmostEqual(value.item(), contributions[rank], places=6)
+                    value.fill_(expected)
+
+                with (
+                    patch.dict(os.environ, {"LORA_EVAL_OUTPUT_DIR": folder, "LORA_EVAL_NOISE_REPEATS": "2"}),
+                    patch.dict(sys.modules, {"sensenovalm.core.context": context}),
+                    patch("torch.cuda.current_device", return_value="cpu"),
+                    patch("torch.cuda.is_available", return_value=False),
+                    patch("torch.distributed.all_reduce", side_effect=average_rank_contribution),
+                ):
+                    result = validation.HeldoutLoRAEvaluator(cached, 0).evaluate(trainer, 0)
+                self.assertEqual(result["heldout_flow_matching_loss"], expected)
+                self.assertEqual(result["metric_definition"], validation.METRIC_DEFINITION)
+
+    def test_legacy_metric_history_requires_uniform_areas(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"LORA_EVAL_OUTPUT_DIR": folder}):
+            cached = {"batches": [], "provenance": {"seed": 2026}, "uniform_patch_counts": False}
+            record = {
+                "step": 0,
+                "heldout_flow_matching_loss": 0.5,
+                "provenance": cached["provenance"],
+                "noise_repeats": 2,
+            }
+            history = Path(folder) / "history.jsonl"
+            history.write_text(json.dumps(record) + "\n")
+            with self.assertRaisesRegex(ValueError, "metric definition changed"):
+                validation.HeldoutLoRAEvaluator(cached, 0)
+            cached["uniform_patch_counts"] = True
+            self.assertEqual(validation.HeldoutLoRAEvaluator(cached, 0).tracker.best_loss, 0.5)
+            record["metric_definition"] = "an incompatible metric"
+            history.write_text(json.dumps(record) + "\n")
+            with self.assertRaisesRegex(ValueError, "metric definition changed"):
+                validation.HeldoutLoRAEvaluator(cached, 0)
+
     def test_plateau_requires_minimum_steps_and_patience(self):
         tracker = validation.PlateauTracker(min_steps=200, patience=5, relative_min_delta=0.01)
         tracker.update(0, 1.0)
@@ -238,7 +366,11 @@ class HeldoutValidationTests(unittest.TestCase):
 
     def test_validation_history_extends_total_budget_without_resetting_patience(self):
         with tempfile.TemporaryDirectory() as folder:
-            cached = {"batches": [], "provenance": {"seed": 2026, "data_parallel_size": 8}}
+            cached = {
+                "batches": [],
+                "provenance": {"seed": 2026, "data_parallel_size": 8},
+                "uniform_patch_counts": True,
+            }
             records = [
                 {
                     "step": step,
@@ -317,7 +449,12 @@ class HeldoutValidationTests(unittest.TestCase):
 
             trainer.eval = evaluate_mode
             trainer.execute_schedule = schedule
-            cached = {"batches": [batch], "provenance": {"seed": 2026}}
+            cached = {
+                "batches": [batch],
+                "provenance": {"seed": 2026},
+                "global_batch_patch_counts": [16384],
+                "uniform_patch_counts": True,
+            }
             env = {"LORA_EVAL_OUTPUT_DIR": folder, "LORA_EVAL_NOISE_REPEATS": "2"}
             with (
                 patch.dict(os.environ, env),

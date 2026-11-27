@@ -1,0 +1,36 @@
+{
+  "seeds": [2026112801, 2026112802],
+  "purpose": "Six novel compositions and two controls per style, each at two matched seeds. Append eight held-out captions from the independent validation split. These are qualitative stability checks, not a calibrated style score.",
+  "styles": {
+    "dunhuang_apsara": [
+      {"id": "novel_00", "category": "novel_composition", "width": 1664, "height": 2496, "prompt": "A small wheeled robot offers a pomegranate to a flying apsara above a desert oasis. The apsara wears flowing silk ribbons and holds a musical instrument. In the style of an aged Dunhuang mural, mineral vermilion, turquoise and gold pigments, fine decorative cloud patterns, weathered plaster texture. No text."},
+      {"id": "novel_01", "category": "novel_composition", "width": 2496, "height": 1664, "prompt": "敦煌壁画风格，两位飞天从巨大的沙漏两侧飞过，长飘带围绕透明沙漏盘旋，下方是月牙形绿洲和小小的驼队。石青、石绿、赭红和金色矿物颜料，陈旧壁画肌理，完整横向构图，不要文字。"},
+      {"id": "novel_02", "category": "novel_composition", "width": 2048, "height": 2048, "prompt": "A red panda studies a star map inside a carved stone observatory, with a crescent moon visible through a circular window. Dunhuang fresco style, intricate swirling clouds, mineral pigment colors and aged plaster texture, quiet warm light. No lettering."},
+      {"id": "novel_03", "category": "novel_composition", "width": 2496, "height": 1664, "prompt": "一艘小蒸汽渡船沿绿松石色河流驶过沙漠石窟，船头有两位演奏笛子的乐师，远处飞天的飘带与云纹交织。敦煌重彩壁画风格，金色天空、赭石山崖、斑驳颜料层，横向全景，无文字。"},
+      {"id": "novel_04", "category": "novel_composition", "width": 1664, "height": 2496, "prompt": "A monumental ceramic teapot has become a greenhouse, with a peacock standing beside its door and delicate vines growing through the handle. Rendered as an ancient Dunhuang mural with mineral green, vermilion and ochre, gold cloud motifs and a timeworn fresco surface. No text."},
+      {"id": "novel_05", "category": "novel_composition", "width": 2048, "height": 2048, "prompt": "一只白兔宇航员站在沙丘上的小小天文台旁，用望远镜观察悬浮的莲花星球。敦煌壁画的矿物重彩、优雅云纹和斑驳墙面肌理，朱红与石青点缀金色夜空，没有文字。"},
+      {"id": "control_neutral_subject", "category": "no_style_control", "width": 1664, "height": 2496, "prompt": "A small wheeled robot offers a pomegranate to a flying apsara above a desert oasis. The apsara wears flowing silk ribbons and holds a musical instrument. No text."},
+      {"id": "control_photograph", "category": "no_style_control", "width": 2496, "height": 1664, "prompt": "A realistic photograph of a snow-covered mountain reflected in a still alpine lake at dawn, soft natural light, no people and no text."}
+    ],
+    "3d_cute": [
+      {"id": "novel_00", "category": "novel_composition", "width": 1664, "height": 2496, "prompt": "A corgi in a transparent raincoat holds a tiny teacup under a sunflower-shaped umbrella, with one empty wooden chair beside it. Cute rounded 3D animation style, soft tactile materials, expressive eyes, a cozy miniature garden and warm diffuse light. No text."},
+      {"id": "novel_01", "category": "novel_composition", "width": 2496, "height": 1664, "prompt": "一只圆滚滚的小水獭戴着蓝色围巾，坐在漂浮的睡莲叶上，认真给一盆小番茄浇水。可爱的三维动画与微缩玩具场景风格，柔软材质、圆润造型、温暖柔光，远处有小木桥，不要文字。"},
+      {"id": "novel_02", "category": "novel_composition", "width": 2048, "height": 2048, "prompt": "A miniature bakery inside a hollow pear, with a rabbit baker handing a croissant to a fox customer at the round window. Cute 3D animated diorama, rounded forms, pastel colors, soft fabric aprons and warm morning light. No words or signs."},
+      {"id": "novel_03", "category": "novel_composition", "width": 1664, "height": 2496, "prompt": "一个穿绿色背带裤的Q版少年背着装满向日葵的小背包，在雨后的有轨电车站等车，一只戴红色蝴蝶结的小狗坐在旁边。精致可爱三维动画风格，圆润脸庞和玩具般材质，柔和暖光，无文字。"},
+      {"id": "novel_04", "category": "novel_composition", "width": 2496, "height": 1664, "prompt": "A small round tin robot wearing a knitted purple hat hangs handmade paper stars across a tiny bedroom. Cute 3D animation, tactile wool and softly reflective metal, rounded furniture, warm lamplight and a cozy miniature scale. No humans and no text."},
+      {"id": "novel_05", "category": "novel_composition", "width": 2048, "height": 2048, "prompt": "一只可爱的小企鹅在海边露台修理粉色天文望远镜，旁边绑着黄色月亮形气球，地上整齐放着三件小工具。圆润Q版三维动画风格，细腻玩具材质、温柔晨光和浅蓝海面，没有文字。"},
+      {"id": "control_neutral_subject", "category": "no_style_control", "width": 1664, "height": 2496, "prompt": "A corgi in a transparent raincoat holds a tiny teacup under a sunflower-shaped umbrella, with one empty wooden chair beside it. No text."},
+      {"id": "control_photograph", "category": "no_style_control", "width": 2496, "height": 1664, "prompt": "A realistic photograph of a snow-covered mountain reflected in a still alpine lake at dawn, soft natural light, no people and no text."}
+    ],
+    "bw_lineart": [
+      {"id": "novel_00", "category": "novel_composition", "width": 1664, "height": 2496, "prompt": "A clockmaker's workshop built inside a giant teacup, with a tiny bicycle leaning against the entrance and suspended gears overhead. Fine black ink line drawing on white paper, detailed cross-hatching and delicate architectural lines, strictly black and white, no color and no text."},
+      {"id": "novel_01", "category": "novel_composition", "width": 2496, "height": 1664, "prompt": "一位老人带着小狗在河堤上放纸飞机形风筝，远处有石拱桥和高高的芦苇。细密黑色钢笔线稿，米白纸张，排线表现明暗，只给风筝一点红色，其余保持黑白，无文字。"},
+      {"id": "novel_02", "category": "novel_composition", "width": 2048, "height": 2048, "prompt": "A surreal railway station built between the pages of an open book, with a traveler holding a single cobalt-blue umbrella. Intricate black pen line art on warm ivory paper, delicate hatching, the umbrella is the only colored element. No readable lettering."},
+      {"id": "novel_03", "category": "novel_composition", "width": 1664, "height": 2496, "prompt": "一只戴圆眼镜的狐狸在高大的温室中观察悬挂的玻璃球，脚边有一把折叠梯和一盆蕨类。纯黑白钢笔线稿，白纸底，细致轮廓和疏密排线，不使用彩色，不要文字。"},
+      {"id": "novel_04", "category": "novel_composition", "width": 2496, "height": 1664, "prompt": "An enormous violin forms a bridge over a quiet canal, with two small rowing boats underneath and narrow townhouses on the banks. Detailed hand-drawn black ink linework on pale paper, fine cross-hatching, with one small muted yellow lantern as the only color accent. No text."},
+      {"id": "novel_05", "category": "novel_composition", "width": 2048, "height": 2048, "prompt": "一只刺猬背着小小的邮差包，穿过由巨大蘑菇构成的森林，几封信从包中露出。精细黑色线描，象牙白纸张，手绘排线和丰富植物细节，仅蘑菇帽有少量淡粉色，没有文字。"},
+      {"id": "control_neutral_subject", "category": "no_style_control", "width": 1664, "height": 2496, "prompt": "A clockmaker's workshop built inside a giant teacup, with a tiny bicycle leaning against the entrance and suspended gears overhead. No text."},
+      {"id": "control_photograph", "category": "no_style_control", "width": 2496, "height": 1664, "prompt": "A realistic photograph of a snow-covered mountain reflected in a still alpine lake at dawn, soft natural light, no people and no text."}
+    ]
+  }
+}

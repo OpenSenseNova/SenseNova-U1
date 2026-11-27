@@ -24,10 +24,14 @@ def main():
     args = parser.parse_args()
     samples = [json.loads(line) for line in Path(args.prompts).read_text().splitlines() if line.strip()]
     training_images = []
+    seen_training_paths = set()
     for dataset in json.loads(Path(args.train_meta).read_text()).values():
         for line in Path(dataset["annotation"]).read_text().splitlines():
             record = json.loads(line)
-            path = Path(dataset["root"]) / record["image"]
+            path = (Path(dataset["root"]) / record["image"]).resolve()
+            if path in seen_training_paths:
+                continue
+            seen_training_paths.add(path)
             with Image.open(path) as image:
                 training_images.append((str(path), dhash(image)))
     output = Path(args.output_dir)
@@ -73,13 +77,15 @@ def main():
                 base = img.convert("RGB")
             with Image.open(adapted_path) as img:
                 adapted = img.convert("RGB")
-            if base.size != (2048, 2048) or adapted.size != (2048, 2048):
-                raise ValueError("Comparison images must be 2048x2048")
+            expected_size = (sample["width"], sample["height"])
+            if base.size != expected_size or adapted.size != expected_size:
+                raise ValueError("Comparison image dimensions must match the prompt's width and height")
             nearest = min(training_images, key=lambda item: np.count_nonzero(dhash(adapted) != item[1]))
             records.append(
                 {
                     "id": sample["id"],
                     "category": sample["category"],
+                    "image_size": list(expected_size),
                     "baseline": str(base_path.resolve()),
                     "adapted": str(adapted_path.resolve()),
                     "mean_absolute_pixel_change": float(

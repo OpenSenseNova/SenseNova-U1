@@ -18,6 +18,29 @@ from pathlib import Path
 import numpy as np
 import torch
 
+METRIC_DEFINITION = "image_gen_loss_t2i: global token-weighted mean over all held-out images and noise repeats (v2)"
+
+
+def validation_patch_count(batch):
+    """Count generation patches; the model's fixed merge factor cancels in weights."""
+    data = batch[0]
+    count = 0
+    for grid, flags in zip(data["image_grid_hw"], data["image_for_gen_flags"]):
+        if grid is None:
+            raise ValueError("Held-out token weighting requires native-resolution image grids")
+        count += int(grid[flags.bool()].prod(dim=-1).sum())
+    if count < 1:
+        raise ValueError("Held-out batch must contain generation patches")
+    return count
+
+
+def validation_batch_weights(rank_patch_counts):
+    """Return global mean patch counts per batch and legacy-metric compatibility."""
+    counts = np.asarray(rank_patch_counts, dtype=np.float64)
+    if counts.ndim != 2 or counts.size == 0 or not np.isfinite(counts).all() or (counts <= 0).any():
+        raise ValueError("Every validation rank/batch must have a positive finite patch count")
+    return counts.mean(axis=0).tolist(), bool((counts == counts.flat[0]).all())
+
 
 class PlateauTracker:
     """Stop after a configurable number of evaluations without meaningful gain."""
@@ -180,13 +203,27 @@ def build_lora_validation_batches():
                 batches.append(batch)
     finally:
         gpc.config.data = original_data
+    patch_counts = [validation_patch_count(batch) for batch in batches]
+    rank_patch_counts = [None] * dp_size
+    dist.all_gather_object(rank_patch_counts, patch_counts, group=gpc.get_group(ParallelMode.DATA))
+    batch_weights, uniform_patches = validation_batch_weights(rank_patch_counts)
     provenance.update({"seed": seed, "batches_per_data_rank": len(batches), "data_parallel_size": dp_size})
-    return {"batches": batches, "provenance": provenance}
+    return {
+        "batches": batches,
+        "provenance": provenance,
+        "global_batch_patch_counts": batch_weights,
+        "uniform_patch_counts": uniform_patches,
+    }
 
 
 class HeldoutLoRAEvaluator:
     def __init__(self, cached, resume_step):
         self.cached = cached
+        self.batch_weights = cached.get("global_batch_patch_counts", [])
+        if len(self.batch_weights) != len(cached["batches"]) or any(
+            not math.isfinite(weight) or weight <= 0 for weight in self.batch_weights
+        ):
+            raise ValueError("Validation batches need positive global patch-count weights")
         self.every = int(os.environ.get("LORA_EVAL_EVERY", "50"))
         self.repeats = int(os.environ.get("LORA_EVAL_NOISE_REPEATS", "2"))
         if self.every < 1 or self.repeats < 1:
@@ -207,6 +244,11 @@ class HeldoutLoRAEvaluator:
                         raise ValueError("Validation dataset/seed/parallel layout changed on resume")
                     if record["noise_repeats"] != self.repeats:
                         raise ValueError("Validation noise repeats changed on resume")
+                    previous_definition = record.get("metric_definition")
+                    if previous_definition != METRIC_DEFINITION and not (
+                        previous_definition is None and cached.get("uniform_patch_counts", False)
+                    ):
+                        raise ValueError("Validation metric definition changed on resume")
                     self.tracker.update(record["step"], record["heldout_flow_matching_loss"])
                     self.history.append(record)
 
@@ -235,7 +277,7 @@ class HeldoutLoRAEvaluator:
             seed = self.cached["provenance"]["seed"] + data_rank
             with fixed_validation_rng(seed), torch.no_grad():
                 for _ in range(self.repeats):
-                    for cached_batch in self.cached["batches"]:
+                    for cached_batch, weight in zip(self.cached["batches"], self.batch_weights):
                         result = trainer.execute_schedule(
                             copy.deepcopy(cached_batch),
                             forward_only=True,
@@ -245,7 +287,7 @@ class HeldoutLoRAEvaluator:
                         metrics = result[-1]
                         if not isinstance(metrics, dict) or "image_gen_loss_t2i" not in metrics:
                             raise RuntimeError("Trainer did not return held-out T2I flow-matching loss")
-                        losses.append(float(metrics["image_gen_loss_t2i"].detach().float().item()))
+                        losses.append(float(metrics["image_gen_loss_t2i"].detach().float().item()) * weight)
         finally:
             trainer._schedule._hooks = hooks
             trainer.optimizer.skip_grad_reduce = previous_skip_grad_reduce
@@ -254,15 +296,22 @@ class HeldoutLoRAEvaluator:
                 module.training = training
             for module, first_eval_run in amp_eval_flags:
                 module._first_eval_run = first_eval_run
-        loss = sum(losses) / len(losses)
+        loss = sum(losses) / (sum(self.batch_weights) * self.repeats)
         if not math.isfinite(loss):
             raise ValueError(f"Non-finite held-out flow-matching loss at step {step}")
-        # The model globally averages the token counts; average the remaining
-        # local loss numerators here. Every rank evaluates equal-size 2K images.
+        # The model divides each local numerator by its batch's mean DP token
+        # count. Weight batches by that same count before the final rank mean;
+        # this yields a global token mean even for unequal aspect-ratio buckets.
         scalar = torch.tensor(loss, dtype=torch.float64, device=torch.cuda.current_device())
         dist.all_reduce(scalar, op=dist.ReduceOp.AVG)
         result = self.tracker.update(step, scalar.item())
-        result.update({"provenance": self.cached["provenance"], "noise_repeats": self.repeats})
+        result.update(
+            {
+                "provenance": self.cached["provenance"],
+                "noise_repeats": self.repeats,
+                "metric_definition": METRIC_DEFINITION,
+            }
+        )
         checkpoint_root = trainer.ckpt_manager.save_ckpt_folder.removeprefix("local:")
         result["checkpoint"] = str(Path(checkpoint_root).resolve() / str(step)) if step > 0 else None
         self.history.append(result)

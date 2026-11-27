@@ -1,5 +1,5 @@
 #!/bin/bash
-# U1.6 8B style LoRA: frozen pixel-head base, exact 2048x2048 center crops.
+# U1.6 8B style LoRA: frozen pixel-head base, about 2048² pixels with native aspect ratios.
 # Required: MODEL_NAME_OR_PATH and mm_data_path. All paths may be absolute.
 # Train into a writable job directory with TRAIN_WORK_DIR=/path/to/run.
 set -euo pipefail
@@ -32,8 +32,10 @@ export num_workers="${num_workers:-2}" dataset_replacement=true
 export min_num_frame=1 max_num_frame=1 dynamic_image_version=native_resolution
 export CONV_STYLE=sensenovalm2-chat-v3 down_sample_ratio=0.5
 export gen_image_size="${gen_image_size:-2048}"
+export LORA_RESOLUTION_MODE="${LORA_RESOLUTION_MODE:-native_area}"
 export max_pixels=$((gen_image_size * gen_image_size)) min_pixels=$((256 * 256))
-export max_pixels_gen=$((gen_image_size * gen_image_size)) min_pixels_gen=$((gen_image_size * gen_image_size))
+export max_pixels_gen="${max_pixels_gen:-$((gen_image_size * gen_image_size))}"
+export min_pixels_gen="${min_pixels_gen:-$((max_pixels_gen * 97 / 100))}"
 export LLM_DATA_WEIGHTS=0 MM_CC_DATA_WEIGHTS=0
 
 export mot_random_init=false freeze_llm=true freeze_backbone=true freeze_mlp=true unfreeze_mot_gen=false

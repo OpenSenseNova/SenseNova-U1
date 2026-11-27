@@ -60,19 +60,23 @@ def main():
         "timestep_shift": 3.0,
         "attn_backend": args.attn_backend,
         "prompt_enhancement": False,
+        "render_tool_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
     }
     output_dir = Path(args.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     for index, sample in selected:
         if not re.fullmatch(r"[A-Za-z0-9_-]+", sample["id"]):
             raise ValueError("Unsafe prompt ID")
-        if (sample.get("width"), sample.get("height")) != (2048, 2048):
-            raise ValueError("This evaluation requires exact 2048x2048 prompts")
+        width, height = sample.get("width"), sample.get("height")
+        if any(type(edge) is not int or edge < 32 or edge % 32 for edge in (width, height)):
+            raise ValueError("Evaluation width and height must be positive multiples of 32")
+        if not 0.95 * 2048**2 <= width * height <= 1.05 * 2048**2:
+            raise ValueError("Evaluation images must contain approximately 2048² pixels")
         started = time.monotonic()
         print(f"RENDERING {sample['id']} steps={args.num_steps}", flush=True)
         image = engine.generate(
             sample["prompt"],
-            image_size=(2048, 2048),
+            image_size=(width, height),
             cfg_scale=4.0,
             cfg_norm="none",
             timestep_shift=3.0,
@@ -81,7 +85,7 @@ def main():
             seed=int(sample["seed"]),
             think_mode=False,
         )[0]
-        if image.size != (2048, 2048):
+        if image.size != (width, height):
             raise RuntimeError(f"Unexpected output resolution: {image.size}")
         destination = output_dir / f"{sample['id']}.png"
         image.save(destination)

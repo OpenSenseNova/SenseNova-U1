@@ -100,6 +100,17 @@ class LoRAStyleReportTests(unittest.TestCase):
             self.assertEqual(image.size, (1344, 518))
             image.verify()
 
+    def test_portrait_comparison_uses_prompt_dimensions_without_square_crop(self):
+        self.sample.update(width=1664, height=2496)
+        self.prompts.write_text(json.dumps(self.sample) + "\n")
+        for directory, metadata in ((self.base_dir, self.base_meta), (self.adapted_dir, self.adapted_meta)):
+            path = directory / "portrait_01.png"
+            Image.new("RGB", (1664, 2496), (20, 40, 60)).save(path)
+            metadata["image_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.write_metadata()
+        report = self.summarize()
+        self.assertEqual(report["samples"][0]["image_size"], [1664, 2496])
+
     def test_rejects_different_prompt_seed_or_sampling_settings(self):
         original = copy.deepcopy(self.adapted_meta)
         for key, value in (("prompt", "a different prompt"), ("seed", 999)):

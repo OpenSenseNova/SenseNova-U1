@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Submit real U1.6 2K training with held-out early stopping and matched renders.
+# Submit real U1.6 area-budgeted training, held-out stopping and matched renders.
 set -euo pipefail
 REPO_DIR="${REPO_DIR:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}"
 ACTION="${1:---dry-run}"
@@ -51,6 +51,9 @@ worker=(env "REPO_DIR=${REPO_DIR}" "MODEL_PATH=${MODEL_PATH}" "DATA_ROOT=${DATA_
     "LORA_EVAL_EVERY=${LORA_EVAL_EVERY:-50}" "LORA_EVAL_MIN_STEPS=${LORA_EVAL_MIN_STEPS:-200}"
     "LORA_EVAL_PATIENCE=${LORA_EVAL_PATIENCE:-5}" "LORA_EVAL_REL_MIN_DELTA=${LORA_EVAL_REL_MIN_DELTA:-0.01}"
     "LORA_EVAL_NOISE_REPEATS=${LORA_EVAL_NOISE_REPEATS:-2}" "lr=${lr:-1e-4}"
+    "LORA_RESOLUTION_MODE=${LORA_RESOLUTION_MODE:-native_area}"
+    "max_pixels_gen=${max_pixels_gen:-4194304}" "min_pixels_gen=${min_pixels_gen:-4068474}"
+    "WARMUP_STEPS=${WARMUP_STEPS:-20}"
     "lora_r=${lora_r:-32}" "lora_alpha=${lora_alpha:-32}"
     "RENDER_STEPS=${RENDER_STEPS:-50}" "ATTN_BACKEND=${ATTN_BACKEND:-sdpa}"
     "PREFLIGHT_ONLY=${PREFLIGHT_ONLY:-0}"

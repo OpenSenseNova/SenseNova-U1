@@ -33,7 +33,13 @@ provenance = {
     'train_versions': {name: importlib.metadata.version(name) for name in ('torch','transformers','flash-attn')},
     'gpus': [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())],
     'drivers': subprocess.check_output(['nvidia-smi','--query-gpu=driver_version','--format=csv,noheader'], text=True).splitlines(),
-    'resolution': [2048,2048], 'max_steps': int(os.environ['MAX_STEPS']),
+    'resolution_policy': {
+        'mode': os.environ.get('LORA_RESOLUTION_MODE', 'native_area'),
+        'target_pixels': int(os.environ.get('max_pixels_gen', str(2048**2))),
+        'min_pixels': int(os.environ.get('min_pixels_gen', str(int(.97*2048**2)))),
+        'alignment': 32, 'crop': os.environ.get('LORA_RESOLUTION_MODE') == 'square_crop',
+    },
+    'max_steps': int(os.environ['MAX_STEPS']),
     'lora_rank': int(os.environ['lora_r']), 'lora_alpha': float(os.environ['lora_alpha']),
     'learning_rate': float(os.environ['lr']),
 }
@@ -45,8 +51,11 @@ export PYTHON_BIN="${TRAIN_PYTHON}" TRAIN_WORK_DIR="${OUTPUT_ROOT}"
 export MODEL_NAME_OR_PATH="${MODEL_PATH}" mm_data_path="${DATA_ROOT}/train_meta.json"
 export VAL_DATA_META="${DATA_ROOT}/val_meta.json" LORA_EVAL_OUTPUT_DIR="${OUTPUT_ROOT}/validation"
 export JOB_NAME=training LAUNCH_TIME=style_training total_steps="${MAX_STEPS}" auto_resume=false resume_ds=false
-export wp_size="${NPROC_PER_NODE}" tp_size=1 pp_size=1 gen_image_size=2048
-export checkpoint_every="${LORA_EVAL_EVERY}" num_workers=2 init_steps=20
+export wp_size="${NPROC_PER_NODE}" tp_size=1 pp_size=1 gen_image_size="${gen_image_size:-2048}"
+export LORA_RESOLUTION_MODE="${LORA_RESOLUTION_MODE:-native_area}"
+export max_pixels_gen="${max_pixels_gen:-$((gen_image_size * gen_image_size))}"
+export min_pixels_gen="${min_pixels_gen:-$((max_pixels_gen * 97 / 100))}"
+export checkpoint_every="${LORA_EVAL_EVERY}" num_workers=2 init_steps="${WARMUP_STEPS:-20}"
 stage=1
 while true; do
     bash "${REPO_DIR}/training/shell/train_u1/U1.6_8B_lora.sh" 2>&1 | tee "train_stage_${stage}.log"
@@ -80,7 +89,12 @@ PY
 if [[ "${PREFLIGHT_ONLY:-0}" == 1 ]]; then
     # Two sampling steps only test actual 2K inference and native adapter loading.
     # These images are never used as evidence of visual quality or convergence.
-    head -n 1 "${DATA_ROOT}/eval_prompts.jsonl" > preflight_prompt.jsonl
+    "${TRAIN_PYTHON}" - "${DATA_ROOT}/eval_prompts.jsonl" <<'PY_SELECT'
+import json, pathlib, sys
+samples = [json.loads(line) for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.strip()]
+selected = next((sample for sample in samples if sample['width'] != sample['height']), samples[0])
+pathlib.Path('preflight_prompt.jsonl').write_text(json.dumps(selected) + '\n')
+PY_SELECT
     checkpoint="$("${TRAIN_PYTHON}" -c 'import json; print(json.load(open("selected_checkpoints.json"))["last"])')"
     "${TRAIN_PYTHON}" "${REPO_DIR}/training/tools/export_lora_to_hf.py" \
         --src "${checkpoint}/lora_state.pt" --tgt "${OUTPUT_ROOT}/preflight_adapter" --format both \

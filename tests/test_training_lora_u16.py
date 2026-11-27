@@ -1,4 +1,4 @@
-"""CPU regressions for U1.6 checkpoint compatibility and exact 2K inputs.
+"""CPU regressions for U1.6 compatibility and aspect-preserving 2K-area inputs.
 
 The fixture is the official config at revision
 b641e964da3ff6f39a9d8677b92bbd5312ce82c7 (no model weights).
@@ -79,7 +79,9 @@ class U16ConfigurationTests(unittest.TestCase):
         return namespace
 
     def test_launcher_and_config_match_published_architecture_and_exact_resolution(self):
-        env = self.launcher_environment(checkpoint_every="25", total_steps="900", VAL_DATA_META="heldout.json")
+        env = self.launcher_environment(
+            checkpoint_every="25", total_steps="900", VAL_DATA_META="heldout.json", LORA_RESOLUTION_MODE="square_crop"
+        )
         config = self.load_config(env)
         self.assertEqual(env["VAL_DATA_META"], "heldout.json")
         self.assertEqual(config["data"]["fixed_image_size_gen"], (2048, 2048))
@@ -95,6 +97,15 @@ class U16ConfigurationTests(unittest.TestCase):
         self.assertEqual(config["data"]["total_steps"], 900)
         self.assertTrue(config["strict_pretrained_load"])
         self.assertFalse(config["averaged_model"]["enable"])
+
+    def test_native_aspect_ratio_is_default_and_pixel_budget_is_explicit(self):
+        config = self.load_config(self.launcher_environment())
+        self.assertIsNone(config["data"]["fixed_image_size_gen"])
+        self.assertEqual(config["data"]["max_pixels_gen"], 2048**2)
+        self.assertEqual(config["data"]["min_pixels_gen"], int(0.97 * 2048**2))
+        self.assertEqual(config["IMAGE_TOKENS"], 4096)
+        with self.assertRaisesRegex(ValueError, "LORA_RESOLUTION_MODE"):
+            self.load_config(self.launcher_environment(LORA_RESOLUTION_MODE="unknown"))
 
     def test_wrong_frozen_base_and_insufficient_token_budget_are_rejected(self):
         for key, value in (("use_pixel_head", False), ("noise_scale_max_value", 8)):
@@ -120,6 +131,43 @@ class U16ConfigurationTests(unittest.TestCase):
 
 
 class U16ResolutionTests(unittest.TestCase):
+    def test_native_area_resize_retains_all_four_corners_and_original_composition(self):
+        namespace = {"Image": Image, "math": math}
+        definitions(
+            "sensenovavl/data/dataset.py",
+            {
+                "smart_resize",
+                "dynamic_preprocess_native_resolution",
+                "round_by_factor",
+                "floor_by_factor",
+                "ceil_by_factor",
+            },
+            namespace,
+        )
+        colors = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
+        for source_size, expected_size in (
+            ((1360, 2048), (1664, 2496)),
+            ((2048, 1360), (2496, 1664)),
+            ((2048, 2048), (2048, 2048)),
+        ):
+            image = Image.new("RGB", source_size, "white")
+            w, h = source_size
+            for box, color in zip(
+                ((0, 0, 100, 100), (w - 100, 0, w, 100), (0, h - 100, 100, h), (w - 100, h - 100, w, h)), colors
+            ):
+                image.paste(color, box)
+            resized = namespace["dynamic_preprocess_native_resolution"](
+                image, min_pixels=int(0.97 * 2048**2), max_pixels=2048**2
+            )
+            self.assertEqual(resized.size, expected_size)
+            rw, rh = resized.size
+            self.assertLess(abs((rw / rh) / (w / h) - 1), 0.004)
+            self.assertLessEqual(rw * rh, 2048**2)
+            self.assertGreaterEqual(rw * rh, 0.97 * 2048**2)
+            self.assertEqual(
+                tuple(resized.getpixel(xy) for xy in ((0, 0), (rw - 1, 0), (0, rh - 1), (rw - 1, rh - 1))), colors
+            )
+
     def test_real_dataset_path_crops_portrait_and_landscape_to_exact_2k(self):
         namespace = {"Image": Image, "math": math, "os": os, "deepcopy": deepcopy}
         definitions(

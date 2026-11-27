@@ -3,6 +3,8 @@
 A self-contained recipe for training a small **style LoRA** on top of the
 released `SenseNova-U1-8B-MoT-SFT` checkpoint — e.g. Pixar, Studio Ghibli, or
 any style you can collect a few hundred example images of.
+For `SenseNova-U1.6-8B-MoT`, use the [U1.6 recipe](#6-u16-training-with-a-native-aspect-ratio-2k-area-budget)
+below; it preserves source aspect ratios with an approximately 2048²-pixel budget.
 
 We adapt the **MoT image-generation path inside the LLM** — LoRA is inserted on
 the generation-path **attention and FFN** of every transformer layer:
@@ -93,7 +95,7 @@ worth tweaking:
 | `lora_target`         | `gen_attn_ffn`       | `gen_attn_ffn` = attention + FFN; `gen_attn` = attention only. |
 | `lora_target_prefixes`| `language_model.layers.` | Comma-separated qualname prefixes to adapt. |
 | `lr`                  | `1e-4`               | LoRA is more LR-tolerant than full fine-tunes — 1e-4 to 5e-4 are all reasonable. |
-| `total_steps`         | `5000`               | For ~100 images × repeat_time=20, 3-5k steps usually converges. |
+| `total_steps`         | `5000`               | Generic launcher budget; reaching it does not establish convergence. |
 
 A successful run prints, soon after start-up:
 
@@ -256,13 +258,14 @@ measure image quality.
 
 ---
 
-## 6. U1.6 training at 2048 × 2048 with held-out evaluation
+## 6. U1.6 training with a native aspect ratio 2K area budget
 
 [`scripts/run_lora_style_sco.sh`](../scripts/run_lora_style_sco.sh) submits the
 full training, continuation, export, and image-comparison workflow. This section
-describes its configured behavior; it does not establish a completed GPU run,
-convergence, or successful style transfer. Use each run's logs, validation
-history, and rendered comparisons to determine its outcome.
+describes the current configuration and, separately, the historical square-image
+run below. Use each run's logs, validation history, and rendered comparisons to
+determine its outcome. A completed older run does not validate a new dataset or
+resolution policy.
 
 ### Base checkpoint and environments
 
@@ -305,15 +308,99 @@ snapshot_download(repo_id, revision=revision, local_dir=str(directory))
 PY
 ```
 
-### Prepare the local sticker dataset
+### Preserve aspect ratio within an approximately 2048²-pixel budget
 
-The current user-provided dataset contains 49 **512 × 512 RGBA** stickers.
+The U1.6 default is `LORA_RESOLUTION_MODE=native_area`, with
+`max_pixels_gen=4194304` and `min_pixels_gen=4068474`
+(`int(0.97 * 4194304)`). Native preprocessing resizes the complete image with
+both dimensions aligned to 32 pixels; it does not crop or pad to a square.
+Alignment can slightly change the aspect ratio. For the current source sizes:
+
+| Source width × height | Training / held-out output width × height |
+| --- | --- |
+| 1360 × 2048 | 1664 × 2496 |
+| 2048 × 1360 | 2496 × 1664 |
+| 2048 × 2048 | 2048 × 2048 |
+
+The two rectangular outputs have 4,153,344 pixels each. Here “2K” refers to
+the pixel-area budget, not a requirement that both edges equal 2048.
+`LORA_RESOLUTION_MODE=square_crop` explicitly selects square cropping for a
+workflow that needs it; it is not the policy used for the three styles below.
+
+The U1.6 configuration sets `data.native_image_count_limit=1`. This makes native
+packing yield one image per sequence even when two slightly smaller images and
+their captions would fit inside 8192 tokens. Other native-resolution training
+configurations retain the previous 32768-image cap unless they opt into this
+setting. With DP 8 and `grad_accm=1`, each optimizer update consumes 8
+image-caption records.
+
+### Prepare bilingual subsets from one or more metadata files
+
+[`prepare_lora_style_subset.py`](tools/prepare_lora_style_subset.py) groups
+captions by source image before choosing the train/validation split. Repeat
+`--input-meta` to combine English and Chinese metadata for the same style.
+Prepare each style independently: `dunhuang_apsara`, `3d_cute`, and
+`bw_lineart` must have separate output directories and training runs.
+
+```bash
+# Repository root; source metadata paths are examples to replace with your files.
+export STYLE=dunhuang_apsara
+export DATA_ROOT="$PWD/training/data/style_lora_1k/${STYLE}"
+PYTHONPATH=training training/.venv/bin/python training/tools/prepare_lora_style_subset.py \
+    --input-meta /path/to/dunhuang_apsara_en_meta.json \
+    --input-meta /path/to/dunhuang_apsara_zh_meta.json \
+    --output-dir "$DATA_ROOT" --dataset-name "$STYLE" \
+    --train-count 1000 --validation-count 64 --seed 20261128 \
+    --repeat-time 1 --target-pixels 4194304
+
+training/.venv/bin/python training/tools/build_lora_style_prompts.py \
+    --data-root "$DATA_ROOT" --style "$STYLE" \
+    --spec training/configs/lora/style_suite_prompts.json
+```
+
+The current three datasets each contain **1000 unique training images** and
+**64 unique held-out images**. Keeping both language captions produces
+**2000 training records and 128 validation records**, with `repeat_time=1`.
+The two captions of an image always stay in the same split. They are two
+conditioning examples, not two independent images. Exact visible-pixel
+duplicates among selected candidates are excluded; near-duplicate images still
+need review.
+
+All 1064 selected images in each current dataset are RGB sources reused through
+**symlinks to their original bytes**. Preparation does not resize, crop, or pad
+them. `--target-pixels` records the downstream native target dimensions; actual
+resizing happens in training. For other inputs requiring alpha compositing or
+EXIF correction, the tool records RGB normalization instead of claiming an
+unchanged-byte symlink. Original files remain untouched.
+
+Train and validation annotation records are independently shuffled once using
+seeds `20461128` and `20561128`, derived from the selection seed. This mixes
+paired English/Chinese captions before the loader's fixed worker sharding.
+The loader does not reshuffle each epoch: `replacement=true` restarts the
+exhausted dataset stream. Reports record the shuffle strategy and annotation
+hashes. The current selected captions were checked to be below 512 tokenizer
+tokens; that observation does not apply to arbitrary replacement datasets.
+Recheck their caption/template budget before training.
+
+Outputs include `train_meta.json`, `val_meta.json`, `train/annotations.jsonl`,
+`val/annotations.jsonl`, `manifest.jsonl`, `source_index.jsonl`,
+`dataset_report.json`, `source_contact_sheet.jpg`, and `eval_prompts.jsonl`.
+Source data are local inputs and are not included in a clean checkout.
+The [prompt builder](tools/build_lora_style_prompts.py) expands the eight held-out prompts into the 24-case suite
+described below. Its checked-in style scenarios live in
+[`style_suite_prompts.json`](configs/lora/style_suite_prompts.json).
+
+### Historical square-image sticker preparation
+
+The earlier Disney sticker experiment used 49 **512 × 512 RGBA** stickers.
 Its transparent pixels contain hidden RGB colors, so dropping the alpha channel
 would introduce false backgrounds. The preparation tool composites onto white,
 preserves the complete image, and uses Lanczos resizing to produce
 **2048 × 2048 RGB** images. Non-square inputs are padded on white without
 cropping. These are upsampled training images, not native 2K sources; resizing
-does not create new image detail.
+does not create new image detail. This historical square-image preparation is
+**not used for the three style datasets above**, whose source aspect ratios
+and bytes are preserved.
 
 The checked-in caption overrides describe the visible content and retain
 `Sticker of a disney_princess.` as the trigger. They correct truncated captions
@@ -339,7 +426,8 @@ The output includes `train_meta.json` (41 images, repeat 40), `val_meta.json`
 (8 images, no repetition), `manifest.jsonl`, `dataset_report.json`, and
 `source_contact_sheet.jpg`. The manifest records source/output hashes, source
 dimensions, transformations, split membership, and original/corrected captions.
-For another dataset, supply its own metadata, captions, and holdout IDs.
+For the three bilingual datasets, use the subset preparation tool above rather
+than this sticker-specific transformation.
 
 ### Submit and continue until the validation criterion is met
 
@@ -347,11 +435,20 @@ Defaults are one PAI node with **8 × 80 GB GPUs** (`N6lS.Iu.I80.8`), workspace
 `pai-workspace`, cluster `pai`, priority `HIGHEST`, and `spot` quota. This is a
 requested allocation, not a measured minimum memory requirement. The model
 uses ISP weight parallelism, rank/alpha 32 LoRA, learning rate `1e-4`, and a
-constant learning rate after warmup. Each packed sequence contains one 2K
-image: 4096 image tokens plus caption/template tokens fit the 8192-token budget.
+constant learning rate after 20 warmup steps. Each packed sequence contains
+one image with approximately 4096 generation tokens plus caption/template
+tokens, within the 8192-token budget. This section's three-style runs use the
+following explicit overrides; the launcher's older defaults remain every 50
+steps / minimum 200 steps for the small sticker recipe.
 
 ```bash
-export OUTPUT_ROOT="$PWD/training/RUN/lora_style/u16_2k_$(date +%Y%m%d_%H%M%S)"
+export STYLE=dunhuang_apsara
+export DATA_ROOT="$PWD/training/data/style_lora_1k/${STYLE}"
+export OUTPUT_ROOT="$PWD/training/RUN/lora_style/u16_${STYLE}_$(date +%Y%m%d_%H%M%S)"
+export LORA_RESOLUTION_MODE=native_area min_pixels_gen=4068474 max_pixels_gen=4194304
+export LORA_EVAL_MIN_STEPS=500 LORA_EVAL_EVERY=100 LORA_EVAL_PATIENCE=5
+export LORA_EVAL_REL_MIN_DELTA=0.01 LORA_EVAL_NOISE_REPEATS=2
+export WARMUP_STEPS=20 MAX_STEPS=2000 lr=1e-4 lora_r=32 lora_alpha=32
 bash scripts/run_lora_style_sco.sh --dry-run
 bash scripts/run_lora_style_sco.sh --submit
 ```
@@ -363,22 +460,40 @@ to the worker. Training outputs go into the fresh output directory, which
 the launcher makes writable by its mapped UID. Existing parent permissions are
 not changed.
 
-The default stopping rule is based on **held-out flow-matching loss**:
+For these three runs, the stopping rule is based on **held-out flow-matching loss**:
 
-- Evaluate the untrained base at step 0 and every **50 optimizer steps** on
-  the fixed 8-image holdout, with fixed random streams and **2 noise repeats**.
+- Evaluate the untrained base at step 0 and every **100 optimizer steps** on
+  all 128 bilingual records from the fixed 64-image holdout, with fixed random
+  streams and **2 noise repeats**. Each data rank caches 16 CPU batches.
   Validation restores the training random streams afterward.
 - Track the absolute lowest validation loss separately from the stopping rule.
   A meaningful improvement is a relative loss reduction of more than **1%**
   from the last meaningful improvement; smaller gains can still select a new
   best checkpoint.
-- Stop after at least **200 steps** and **5 consecutive evaluations** without
+- Stop after at least **500 steps** and **5 consecutive evaluations** without
   a meaningful improvement. The report calls this `validation_plateau`.
+  The counter starts before step 500; 500 is the earliest permitted stop,
+  not the start of a second patience window.
 - `MAX_STEPS=2000` is a stage budget. If a stage ends with
   `step_budget_exhausted`, the worker restores the adapter, optimizer, and
   data state, retains the validation history, adds another 2000 steps to the
   total budget, and continues. Reaching 2000 steps alone is not convergence.
-  An external stop before the stage budget is not silently overridden.
+  An external stop, including one exactly at the stage boundary, prevents
+  automatic continuation.
+
+At 8 records per step, a pass over the 2000 bilingual records takes about
+250 optimizer steps. The minimum 500 steps represents two record passes,
+or roughly four appearances per unique image. A 2000-step segment represents
+eight passes; it is a continuation budget, not a prescribed number of epochs.
+
+The metric is a **global token-weighted mean** over all held-out images and
+noise repeats. Model normalization uses floating-point token counts so an
+unequal-area DP batch cannot truncate a fractional mean count. The evaluator
+then weights each validation batch by its generation-patch count before the
+final rank average, preventing unequal native-area batches from receiving
+equal weight accidentally. `metric_definition` is recorded in the validation
+history and reports. Old history without that definition is accepted only
+for equal-area data, where the previous and current aggregation agree.
 
 The corresponding overrides are `LORA_EVAL_EVERY`, `LORA_EVAL_MIN_STEPS`,
 `LORA_EVAL_PATIENCE`, `LORA_EVAL_REL_MIN_DELTA`,
@@ -395,7 +510,8 @@ PREFLIGHT_ONLY=1 MAX_STEPS=2 LORA_EVAL_EVERY=1 \
 
 This runs 2 real training steps, restores the checkpoint for 2 more steps,
 exports and validates the resulting adapter, then loads it for one actual
-2048 × 2048 render with only 2 sampling steps. It checks training/resume/export/
+native-area render with only 2 sampling steps, preferring a non-square prompt
+when available. Width and height come from that prompt. It checks training/resume/export/
 inference compatibility; the short run and 2-step image do not establish
 convergence or visual quality. Outputs include `preflight_adapter/` and
 `preflight_render/`, and successful completion prints
@@ -411,9 +527,13 @@ their exports and renders are reused.
 ### Compare rendered style and inspect the evidence
 
 After stopping, the worker renders the frozen U1.6 base and the best/last trained
-adapters using the same 16 prompts, seeds, **2048 × 2048** dimensions, and
-sampling settings. There are 8 held-out captions, 6 new combinations (including
-male and animal subjects), and 2 prompts without the trigger. Defaults are
+adapters using identical prompts, seeds, per-prompt **width/height**, and
+sampling settings. For each of the three styles, the suite contains
+**24 cases: 8 held-out captions + 6 novel compositions × 2 seeds + 2 controls ×
+2 seeds**. Portrait, landscape, and square outputs use the same area policy.
+The two controls omit the requested style or ask for a photograph. The older
+Disney suite has 16 square-image cases and should not be confused with this
+new suite. Defaults are
 50 sampling steps, CFG 4, timestep shift 3, SDPA, and no prompt enhancement.
 `RENDER_STEPS` and `ATTN_BACKEND` change both sides of the comparison.
 
@@ -425,13 +545,15 @@ contact sheets and a JSON report. Pixel change measures whether the adapter
 changed the output; dHash is only a coarse screen for copied training content.
 **Neither is an automatic style score or proof of successful style transfer.**
 
-Inspect all held-out and novel comparisons for the source style's dark outlines,
-expressive cartoon faces, vivid flat colors, restrained shading, white sticker
-edges, and clean backgrounds. Also check requested subjects/objects/actions,
-anatomy, lettering, and repetitive compositions. The no-trigger portrait and
-photographic landscape controls reveal whether the adapter imposes its style
-beyond the trigger. A loss plateau must be interpreted together with these
-visual checks; it does not by itself establish the desired image quality.
+Inspect all held-out and novel comparisons against the actual source style:
+Dunhuang-inspired ornament, palette, and fabric flow; rounded 3D forms and
+material/lighting treatment; or fine black ink contours, hatching, and paper
+backgrounds. Also check requested subjects/objects/actions, anatomy, lettering,
+and repetitive compositions. Compare both seeds of each novel/control prompt;
+two seeds test those particular cases, not population-level reliability.
+Controls reveal whether the adapter imposes a style beyond the requested
+condition. A loss plateau must be interpreted together with these visual checks;
+it does not by itself establish the desired image quality.
 
 Key artifacts under `OUTPUT_ROOT` are:
 
@@ -451,3 +573,49 @@ Key artifacts under `OUTPUT_ROOT` are:
 `STYLE_TRAINING_AND_RENDERING_COMPLETE` means the worker finished its training
 and rendering workflow. Confirm the recorded stop reason and review the actual
 images before concluding that the style transferred.
+
+### Recorded results and verification status
+
+On **2026-11-28 (Asia/Shanghai)**, one real Disney sticker training run
+(`pt-xld3xucp`, output directory
+`training/RUN/lora_style/u16_lora_2k_style_20261128_0332`) stopped normally at
+step **650** under the earlier minimum-200 / every-50 / patience-5 / 1% rule.
+Fixed held-out loss decreased from **0.05870819091796875** at step 0 to its
+best value **0.04947662353515625** at step **400**, a **15.7245%** reduction.
+The last value was 0.04999542236328125. There were no NaN/Inf skipped updates.
+This is a validation-loss plateau on that split, not a proof of complete style
+transfer. All 16 matched base/best/last cases were visually reviewed. The best adapter
+shows the intended outlined, flat-color cartoon style on held-out and new
+subjects. Fine attributes can weaken (for example, braids become straight hair),
+and the no-style portrait also becomes cartoon. The last adapter preserves
+the broad style but adds a noisy skin texture in one case and loses a requested
+tattoo in another; step 400 remains the preferred checkpoint. See the run
+directory visual-review JSON records for the case-level qualitative findings.
+
+That run used the U1.6 revision pinned above, 41 training / 8 held-out square
+images at 2048 × 2048, rank/alpha 32, LR `1e-4`, warmup 20, DP 8, and two fixed
+validation noise repeats. Hardware was 8 NVIDIA H100 80 GB HBM3 GPUs with
+driver 550.90.07. Training versions were torch 2.5.1+cu124, transformers 4.43.4,
+and flash-attn 2.7.4.post1. Its recorded repository base was
+`0ebbdf609d214c59b8ead5d8ac7fa63a213981cb` with working-tree changes; the exact
+loaded source is preserved in `training_source_snapshot/` and checked against
+`environment.json` source hashes under that run directory. The best native
+adapter SHA256 is
+`d45bff581e07591e771e15eebc9cb25700d6182b0be7cb597edb534cbcf35079`.
+Initial image inspection used torch 2.8.0+cu128 / transformers 5.15.0, 50 steps,
+CFG 4, timestep shift 3, SDPA, fixed paired seeds, and no prompt enhancement.
+These are records of one experiment, not a memory or throughput requirement.
+
+The separate non-square GPU preflight `pt-ev54heuv` **succeeded** on
+2026-11-28 (Asia/Shanghai). On the same model revision, eight H100 GPUs, driver,
+and training/inference versions above, it completed two real updates followed
+by two resumed updates, processing 32 generation images. A mixed batch contained
+seven 4056-token images and one 4096-token image, with one image per data rank.
+All 588 LoRA tensors continued changing after optimizer/data-state restoration,
+remained finite, and passed native/PEFT export checks. Two-step inference
+produced both 1664 × 2496 and 2496 × 1664 PNGs using the exported adapter.
+Those two-step renders verify dimensions and the execution path only; they
+are not style-quality evidence. The preflight records source hashes, exact
+settings, and results under
+`training/RUN/lora_style/u16_lora_native_area_preflight_20261128_0408`.
+The three new style runs require their own training, stopping, and visual evidence.
