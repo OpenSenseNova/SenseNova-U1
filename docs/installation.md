@@ -2,6 +2,8 @@
 
 This guide covers the Python environment for running SenseNova-U1 and U1.5 locally with the `transformers` backend.
 
+**AMD Radeon on Linux** · See the [ROCm installation guide](installation_rocm.md) for U1.6.
+
 > The repository root is the **inference project**. Training has an independent
 > project, lockfile, and virtual environment under [`training/`](../training/README.md);
 > do not install both dependency sets into the same environment.

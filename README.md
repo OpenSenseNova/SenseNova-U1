@@ -50,6 +50,8 @@ Other releases and community integrations are listed in the [model catalog](docs
 
 ## Quick start
 
+**AMD Radeon on Linux** · [Run U1.6 with ROCm](docs/installation_rocm.md).
+
 Use a mostly idle Linux machine with one CUDA GPU. For the `balanced` setup below, plan for **24 GB of GPU memory and 64 GB of system RAM**. Allow about **35 GB of disk space** for the U1.6 weights. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) first. The commands use Python 3.11.
 
 ~~~bash
