@@ -2,6 +2,8 @@
 
 本指南介绍使用 `transformers` 后端在本地运行 SenseNova-U1 和 U1.5 所需的 Python 环境。
 
+**AMD Radeon（Linux）** · U1.6 的运行步骤见 [ROCm 安装指南](installation_rocm_CN.md)。
+
 > 仓库根目录是**推理项目**。训练在 [`training/`](../training/README.md) 下维护独立的项目、
 > 锁文件和虚拟环境；不要把两套依赖安装到同一个环境中。
 
