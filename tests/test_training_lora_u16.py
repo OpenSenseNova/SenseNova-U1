@@ -62,7 +62,13 @@ class U16ConfigurationTests(unittest.TestCase):
             "CAPTURE": str(capture),
             **overrides,
         }
-        subprocess.run(["bash", str(TRAINING / "shell/train_u1/U1.6_8B_lora.sh")], env=env, check=True)
+        subprocess.run(
+            ["bash", str(TRAINING / "shell/train_u1/U1.6_8B_lora.sh")],
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         return json.loads(capture.read_text())
 
     def load_config(self, env):
@@ -78,13 +84,11 @@ class U16ConfigurationTests(unittest.TestCase):
                 exec(compile(tree, str(path), "exec"), namespace)
         return namespace
 
-    def test_launcher_and_config_match_published_architecture_and_exact_resolution(self):
-        env = self.launcher_environment(
-            checkpoint_every="25", total_steps="900", VAL_DATA_META="heldout.json", LORA_RESOLUTION_MODE="square_crop"
-        )
+    def test_launcher_and_config_match_published_architecture_and_area_budget(self):
+        env = self.launcher_environment(checkpoint_every="25", total_steps="900", VAL_DATA_META="heldout.json")
         config = self.load_config(env)
         self.assertEqual(env["VAL_DATA_META"], "heldout.json")
-        self.assertEqual(config["data"]["fixed_image_size_gen"], (2048, 2048))
+        self.assertEqual(config["data"]["max_pixels_gen"], 2048**2)
         self.assertEqual(config["IMAGE_TOKENS"], 4096)
         self.assertEqual(config["data"]["num_images_expected"], 1)
         self.assertEqual(config["model"]["num_layers"], 42)
@@ -99,13 +103,23 @@ class U16ConfigurationTests(unittest.TestCase):
         self.assertFalse(config["averaged_model"]["enable"])
 
     def test_native_aspect_ratio_is_default_and_pixel_budget_is_explicit(self):
-        config = self.load_config(self.launcher_environment())
-        self.assertIsNone(config["data"]["fixed_image_size_gen"])
-        self.assertEqual(config["data"]["max_pixels_gen"], 2048**2)
-        self.assertEqual(config["data"]["min_pixels_gen"], int(0.97 * 2048**2))
-        self.assertEqual(config["IMAGE_TOKENS"], 4096)
-        with self.assertRaisesRegex(ValueError, "LORA_RESOLUTION_MODE"):
-            self.load_config(self.launcher_environment(LORA_RESOLUTION_MODE="unknown"))
+        for overrides in ({}, {"LORA_RESOLUTION_MODE": "native_area"}):
+            with self.subTest(overrides=overrides):
+                config = self.load_config(self.launcher_environment(**overrides))
+                self.assertNotIn("fixed_image_size_gen", config["data"])
+                self.assertEqual(config["data"]["max_pixels_gen"], 2048**2)
+                self.assertEqual(config["data"]["min_pixels_gen"], int(0.97 * 2048**2))
+                self.assertEqual(config["IMAGE_TOKENS"], 4096)
+
+    def test_removed_resolution_modes_fail_in_launcher_and_direct_config(self):
+        env = self.launcher_environment()
+        for mode in ("square_crop", "unknown", ""):
+            with self.subTest(mode=mode):
+                with self.assertRaises(subprocess.CalledProcessError) as error:
+                    self.launcher_environment(LORA_RESOLUTION_MODE=mode)
+                self.assertIn("LORA_RESOLUTION_MODE only supports native_area", error.exception.stderr)
+                with self.assertRaisesRegex(ValueError, "LORA_RESOLUTION_MODE only supports native_area"):
+                    self.load_config({**env, "LORA_RESOLUTION_MODE": mode})
 
     def test_wrong_frozen_base_and_insufficient_token_budget_are_rejected(self):
         for key, value in (("use_pixel_head", False), ("noise_scale_max_value", 8)):
@@ -131,50 +145,11 @@ class U16ConfigurationTests(unittest.TestCase):
 
 
 class U16ResolutionTests(unittest.TestCase):
-    def test_native_area_resize_retains_all_four_corners_and_original_composition(self):
-        namespace = {"Image": Image, "math": math}
-        definitions(
-            "sensenovavl/data/dataset.py",
-            {
-                "smart_resize",
-                "dynamic_preprocess_native_resolution",
-                "round_by_factor",
-                "floor_by_factor",
-                "ceil_by_factor",
-            },
-            namespace,
-        )
-        colors = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
-        for source_size, expected_size in (
-            ((1360, 2048), (1664, 2496)),
-            ((2048, 1360), (2496, 1664)),
-            ((2048, 2048), (2048, 2048)),
-        ):
-            image = Image.new("RGB", source_size, "white")
-            w, h = source_size
-            for box, color in zip(
-                ((0, 0, 100, 100), (w - 100, 0, w, 100), (0, h - 100, 100, h), (w - 100, h - 100, w, h)), colors
-            ):
-                image.paste(color, box)
-            resized = namespace["dynamic_preprocess_native_resolution"](
-                image, min_pixels=int(0.97 * 2048**2), max_pixels=2048**2
-            )
-            self.assertEqual(resized.size, expected_size)
-            rw, rh = resized.size
-            self.assertLess(abs((rw / rh) / (w / h) - 1), 0.004)
-            self.assertLessEqual(rw * rh, 2048**2)
-            self.assertGreaterEqual(rw * rh, 0.97 * 2048**2)
-            self.assertEqual(
-                tuple(resized.getpixel(xy) for xy in ((0, 0), (rw - 1, 0), (0, rh - 1), (rw - 1, rh - 1))), colors
-            )
-
-    def test_real_dataset_path_crops_portrait_and_landscape_to_exact_2k(self):
+    def test_real_dataset_path_preserves_portrait_landscape_and_square_composition(self):
         namespace = {"Image": Image, "math": math, "os": os, "deepcopy": deepcopy}
         definitions(
             "sensenovavl/data/dataset.py",
             {
-                "_resize_and_center_crop",
-                "resize_crop_from_candidates",
                 "smart_resize",
                 "dynamic_preprocess_native_resolution",
                 "round_by_factor",
@@ -191,43 +166,54 @@ class U16ResolutionTests(unittest.TestCase):
         observed = []
 
         def transform(image):
-            observed.append(image.size)
+            observed.append(image.copy())
             raise ImageObserved
 
         namespace["build_transform"] = lambda **kwargs: transform
-        for source_size in ((512, 256), (256, 512), (512, 512)):
-            for fixed in ((2048, 2048), None):
-                with self.subTest(source_size=source_size, fixed=fixed):
-                    image = Image.new("RGB", source_size)
-                    dataset = SimpleNamespace(
-                        dynamic_image_size=True,
-                        dynamic_image_version="native_resolution",
-                        pad2square=False,
-                        is_train=True,
-                        image_size=512,
-                        typeid2type={0: "mm_t2i"},
-                        type_id=0,
-                        max_pixels_gen=2048**2,
-                        min_pixels_gen=2048**2,
-                        root=None,
-                        tcs_loader=lambda path: image,
-                        ds_name="test",
-                        candidate_resolutions_for_gen=[(2048, 2048)],
-                        fixed_image_size_gen=fixed,
-                        patch_size=16,
-                        downsample_ratio=0.5,
-                        max_tokens=8192,
-                        image_gen_prepare_conv=lambda item, task, paths: (item, paths, [1], [1], [0], False, False),
-                    )
-                    with self.assertRaises(ImageObserved):
-                        namespace["multi_modal_get_item"](dataset, {"image": "image.png"})
-                    expected = (
-                        fixed
-                        or namespace["dynamic_preprocess_native_resolution"](
-                            image, min_pixels=2048**2, max_pixels=2048**2
-                        ).size
-                    )
-                    self.assertEqual(observed[-1], expected)
+        colors = ((255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0))
+        for source_size, expected_size in (
+            ((1360, 2048), (1664, 2496)),
+            ((2048, 1360), (2496, 1664)),
+            ((2048, 2048), (2048, 2048)),
+        ):
+            with self.subTest(source_size=source_size):
+                image = Image.new("RGB", source_size, "white")
+                w, h = source_size
+                for box, color in zip(
+                    ((0, 0, 100, 100), (w - 100, 0, w, 100), (0, h - 100, 100, h), (w - 100, h - 100, w, h)),
+                    colors,
+                ):
+                    image.paste(color, box)
+                dataset = SimpleNamespace(
+                    dynamic_image_size=True,
+                    dynamic_image_version="native_resolution",
+                    pad2square=False,
+                    is_train=True,
+                    image_size=512,
+                    typeid2type={0: "mm_t2i"},
+                    type_id=0,
+                    max_pixels_gen=2048**2,
+                    min_pixels_gen=int(0.97 * 2048**2),
+                    root=None,
+                    tcs_loader=lambda path: image,
+                    ds_name="test",
+                    candidate_resolutions_for_gen=[(2048, 2048)],
+                    patch_size=16,
+                    downsample_ratio=0.5,
+                    max_tokens=8192,
+                    image_gen_prepare_conv=lambda item, task, paths: (item, paths, [1], [1], [0], False, False),
+                )
+                with self.assertRaises(ImageObserved):
+                    namespace["multi_modal_get_item"](dataset, {"image": "image.png"})
+                resized = observed[-1]
+                self.assertEqual(resized.size, expected_size)
+                rw, rh = resized.size
+                self.assertLess(abs((rw / rh) / (w / h) - 1), 0.004)
+                self.assertLessEqual(rw * rh, 2048**2)
+                self.assertGreaterEqual(rw * rh, 0.97 * 2048**2)
+                self.assertEqual(
+                    tuple(resized.getpixel(xy) for xy in ((0, 0), (rw - 1, 0), (0, rh - 1), (rw - 1, rh - 1))), colors
+                )
 
 
 class U16StrictLoadingTests(unittest.TestCase):

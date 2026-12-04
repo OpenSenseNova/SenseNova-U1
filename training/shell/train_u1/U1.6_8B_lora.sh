@@ -32,7 +32,10 @@ export num_workers="${num_workers:-2}" dataset_replacement=true
 export min_num_frame=1 max_num_frame=1 dynamic_image_version=native_resolution
 export CONV_STYLE=sensenovalm2-chat-v3 down_sample_ratio=0.5
 export gen_image_size="${gen_image_size:-2048}"
-export LORA_RESOLUTION_MODE="${LORA_RESOLUTION_MODE:-native_area}"
+if [[ "${LORA_RESOLUTION_MODE-native_area}" != native_area ]]; then
+    printf '%s\n' 'LORA_RESOLUTION_MODE only supports native_area; square_crop has been removed' >&2
+    exit 2
+fi
 export max_pixels=$((gen_image_size * gen_image_size)) min_pixels=$((256 * 256))
 export max_pixels_gen="${max_pixels_gen:-$((gen_image_size * gen_image_size))}"
 export min_pixels_gen="${min_pixels_gen:-$((max_pixels_gen * 97 / 100))}"

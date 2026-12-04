@@ -24,7 +24,6 @@ from sensenovavl.data.dataset import (
     build_transform,
     preprocess_sensenovalm_v3,
     dynamic_preprocess_native_resolution,
-    resize_crop_from_candidates,
 )
 
 from .dataset_interleaved_iterable import (
@@ -157,16 +156,6 @@ class LazySupervisedDataset(Dataset):
         self.min_pixels = gpc.config.data.get("min_pixels", 256 * 256)
         self.max_pixels_gen = gpc.config.data.get("max_pixels_gen", self.max_pixels)
         self.min_pixels_gen = gpc.config.data.get("min_pixels_gen", self.min_pixels)
-        # Area limits preserve aspect ratio; use an explicit crop size when a
-        # training run must produce an exact generation resolution.
-        self.fixed_image_size_gen = gpc.config.data.get("fixed_image_size_gen", None)
-        if self.fixed_image_size_gen is not None:
-            factor = int(self.patch_size / self.downsample_ratio)
-            if (
-                len(self.fixed_image_size_gen) != 2
-                or any(int(size) <= 0 or int(size) % factor for size in self.fixed_image_size_gen)
-            ):
-                raise ValueError(f"fixed_image_size_gen must contain two positive multiples of {factor}")
 
         self.normalize_type = normalize_type
 
@@ -779,25 +768,22 @@ class LazySupervisedDataset(Dataset):
                         assert (
                             self.candidate_resolutions_for_gen is not None
                         ), "candidate_resolutions_for_gen is None"
-                        if self.fixed_image_size_gen is not None and is_image_for_gen:
-                            patch = resize_crop_from_candidates(image, [self.fixed_image_size_gen])
-                        else:
-                            patch = dynamic_preprocess_native_resolution(
-                                image,
-                                min_pixels=min_pixels_gen,
-                                max_pixels=(
-                                    max_pixels_gen
-                                    if num_image == 1
-                                    else max(
-                                        min(
-                                            max_pixels_gen,
-                                            (self.max_tokens - 3072) * 32 * 32 // num_image,
-                                        ),
-                                        min_pixels_gen,
-                                    )
-                                ),
-                                size_factor=int(self.patch_size / self.downsample_ratio),
-                            )
+                        patch = dynamic_preprocess_native_resolution(
+                            image,
+                            min_pixels=min_pixels_gen,
+                            max_pixels=(
+                                max_pixels_gen
+                                if num_image == 1
+                                else max(
+                                    min(
+                                        max_pixels_gen,
+                                        (self.max_tokens - 3072) * 32 * 32 // num_image,
+                                    ),
+                                    min_pixels_gen,
+                                )
+                            ),
+                            size_factor=int(self.patch_size / self.downsample_ratio),
+                        )
                     else:
                         patch = dynamic_preprocess_native_resolution(
                             image,

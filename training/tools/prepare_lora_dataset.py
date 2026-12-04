@@ -9,19 +9,13 @@ Run from the ``training/`` directory. Minimum invocation (uses sidecar
 
     python tools/prepare_lora_dataset.py \\
         --image_dir /path/to/style_images \\
-        --output_dir data/pixar_lora \\
-        --trigger_word "in pixar style" \\
-        --dataset_name pixar_style
+        --output_dir data/custom_style \\
+        --trigger_word "in custom style" \\
+        --dataset_name custom_style \\
+        --repeat_time 1
 
-With automatic captioning via BLIP (recommended for ~50–500 images — needs a
-GPU and ``pip install transformers torch pillow``):
-
-    python tools/prepare_lora_dataset.py \\
-        --image_dir /path/to/style_images \\
-        --output_dir data/pixar_lora \\
-        --trigger_word "in pixar style" \\
-        --auto_caption blip \\
-        --repeat_time 20
+Add ``--auto_caption blip`` for automatic captions (requires transformers and
+torch); review generated captions before training.
 
 Outputs
 -------
@@ -254,7 +248,7 @@ def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     p.add_argument("--image_dir", required=True, help="Folder of style images (.png/.jpg/.jpeg/.webp/.bmp/.tiff).")
     p.add_argument("--output_dir", required=True, help="Where to write images/, annotations.jsonl and *_meta.json.")
     p.add_argument("--trigger_word", default="in custom style",
-                   help='Style-trigger phrase prepended to every caption (e.g. "in pixar style"). '
+                   help='Style-trigger phrase prepended to every caption (e.g. "in custom style"). '
                         'Used at inference time as the unique style cue.')
     p.add_argument("--dataset_name", default="lora_style", help="Logical dataset name (key in the meta JSON).")
     p.add_argument("--repeat_time", type=int, default=20,

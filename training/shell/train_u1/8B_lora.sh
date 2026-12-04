@@ -1,19 +1,6 @@
 #!/bin/bash
-# LoRA fine-tuning launcher for SenseNova-U1 8B (dense + MoT image-gen).
-#
-# This is a thin variant of ``8B.sh`` that:
-#   * freezes every base weight,
-#   * inserts low-rank adapters into the MoT image-generation path of the LLM
-#     (gen attention + FFN),
-#   * drops the optimizer/EMA cost accordingly,
-#   * uses a smaller dataset + more total steps, tuned for ~50–500-image
-#     style fine-tunes (Pixar / Studio Ghibli / etc.).
-#
-# Single-node (8 GPUs):
-#   bash shell/train_u1/8B_lora.sh
-#
-# Override any env var the same way as ``8B.sh``:
-#   mm_data_path=data/pixar_lora/pixar_style_meta.json bash shell/train_u1/8B_lora.sh
+# LoRA fine-tuning for the original SenseNova-U1-8B-MoT-SFT checkpoint.
+# Set model/tokenizer paths and mm_data_path; see training/README_LORA.md.
 
 set -euo pipefail
 TRAINING_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -34,7 +21,7 @@ export VOCAB_FILE=${VOCAB_FILE:-"/path/to/qwen3/tokenizer"}
 export TOKENIZER_PATH=${TOKENIZER_PATH:-"/path/to/qwen3/tokenizer"}
 # Point this at the meta JSON produced by tools/prepare_lora_dataset.py
 # (relative paths are resolved from the training/ directory).
-export mm_data_path=${mm_data_path:-"data/pixar_lora/pixar_style_meta.json"}
+export mm_data_path=${mm_data_path:-"data/custom_style/custom_style_meta.json"}
 export load_optimizer=${load_optimizer:-"model"}
 
 # ============================ Parallelism ============================ #
@@ -46,8 +33,6 @@ export tp_size=${tp_size:-1}
 export pp_size=${pp_size:-1}
 
 # ============================ Optimization ============================ #
-# Higher LR is fine — only a few million params are being updated and the
-# LoRA-B init is zero, so initial gradients are well-behaved.
 export SEED=42
 export lr=${lr:-1e-4}
 export lr_scheduler_type="constant"
@@ -59,8 +44,6 @@ export total_steps=${total_steps:-5000}
 export init_steps=${init_steps:-100}
 
 # ============================ Data / sequence ============================ #
-# A style fine-tune does not need a giant packing budget — drop seq_len /
-# num_imgs aggressively so a smaller GPU box still fits.
 export num_imgs=${num_imgs:-16}
 export seq_len=${seq_len:-8192}
 export max_sample_tokens=${max_sample_tokens:-8192}
@@ -124,9 +107,7 @@ export ce_loss_weight=0.0
 export enable_und_loss='false'
 
 # ============================ Job / logging ============================ #
-export JOB_NAME=${JOB_NAME:-"sensenovau1_8b_lora_pixar"}
-# export WANDB_API_KEY="<YOUR_WANDB_API_KEY>"
-# export WANDB_PROJECT="neo_unify"
+export JOB_NAME=${JOB_NAME:-"sensenovau1_8b_lora"}
 
 export PYTHONPATH="${TRAINING_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
 

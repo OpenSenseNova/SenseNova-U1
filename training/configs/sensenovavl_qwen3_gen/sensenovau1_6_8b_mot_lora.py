@@ -24,14 +24,15 @@ if post_layer_num != 0:
 GEN_IMAGE_SIZE = int(os.environ.get("gen_image_size", 2048))
 if GEN_IMAGE_SIZE <= 0 or GEN_IMAGE_SIZE % 32:
     raise ValueError("gen_image_size must be a positive multiple of 32")
-RESOLUTION_MODE = os.environ.get("LORA_RESOLUTION_MODE", "native_area")
-if RESOLUTION_MODE not in ("native_area", "square_crop"):
-    raise ValueError("LORA_RESOLUTION_MODE must be native_area or square_crop")
+# Accept existing native-area launch environments, but never silently reinterpret
+# an old square-crop request as aspect-preserving training.
+if os.environ.get("LORA_RESOLUTION_MODE", "native_area") != "native_area":
+    raise ValueError("LORA_RESOLUTION_MODE only supports native_area; square_crop has been removed")
 GEN_MAX_PIXELS = int(os.environ.get("max_pixels_gen", GEN_IMAGE_SIZE**2))
 GEN_MIN_PIXELS = int(os.environ.get("min_pixels_gen", int(0.97 * GEN_MAX_PIXELS)))
 if not 0 < GEN_MIN_PIXELS <= GEN_MAX_PIXELS:
     raise ValueError("Generation pixel bounds must be positive and ordered")
-IMAGE_TOKENS = (GEN_IMAGE_SIZE // 32) ** 2 if RESOLUTION_MODE == "square_crop" else (GEN_MAX_PIXELS + 1023) // 1024
+IMAGE_TOKENS = (GEN_MAX_PIXELS + 1023) // 1024
 max_sample_tokens = int(os.environ.get("max_sample_tokens", SEQ_LEN))
 if min(SEQ_LEN, max_sample_tokens) < IMAGE_TOKENS + 512:
     raise ValueError("Sequence budgets must fit the image plus at least 512 text/template tokens")
@@ -69,11 +70,10 @@ averaged_model["enable"] = False
 data.update(
     native_image_count_limit=1,
     # Native resolution resizes the complete image, preserving its aspect ratio
-    # up to the model's 32-pixel alignment. Square cropping is opt-in only.
-    fixed_image_size_gen=(GEN_IMAGE_SIZE, GEN_IMAGE_SIZE) if RESOLUTION_MODE == "square_crop" else None,
+    # up to the model's 32-pixel alignment.
     candidate_resolutions_for_gen=[(GEN_IMAGE_SIZE, GEN_IMAGE_SIZE)],
-    min_pixels_gen=GEN_IMAGE_SIZE**2 if RESOLUTION_MODE == "square_crop" else GEN_MIN_PIXELS,
-    max_pixels_gen=GEN_IMAGE_SIZE**2 if RESOLUTION_MODE == "square_crop" else GEN_MAX_PIXELS,
+    min_pixels_gen=GEN_MIN_PIXELS,
+    max_pixels_gen=GEN_MAX_PIXELS,
     max_sample_tokens=max_sample_tokens,
 )
 CHECKPOINT_EVERY = int(os.environ.get("checkpoint_every", 100))

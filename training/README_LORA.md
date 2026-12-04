@@ -30,33 +30,22 @@ This writes image links, `annotations.jsonl`, and `custom_style_meta.json`.
 Use `--auto_caption blip` for automatic captions when sidecars are unavailable;
 review those captions before training. `--no_symlink` copies images instead.
 
-To sample a fixed train/validation split from dataset metadata, use
-[`prepare_lora_style_subset.py`](tools/prepare_lora_style_subset.py):
+Reserve a separate folder of validation images before preparing data. Keep all
+captions and duplicate copies of an image in the same split. Prepare validation
+metadata with the same command and trigger, using a distinct dataset name:
 
 ```bash
-PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}" python tools/prepare_lora_style_subset.py \
-    --input-meta data/custom_style/custom_style_meta.json \
-    --output-dir data/custom_style_split \
-    --dataset-name custom_style \
-    --train-count 1000 --validation-count 64 --seed 42 \
-    --repeat-time 1 --target-pixels 4194304
+python tools/prepare_lora_dataset.py \
+    --image_dir /path/to/heldout_images \
+    --output_dir data/custom_style_val \
+    --trigger_word "in custom style" \
+    --dataset_name custom_style_val \
+    --repeat_time 1
 ```
 
-Choose counts that fit your source collection and a fresh output directory.
-Repeat `--input-meta` to combine metadata files, including different languages.
 Metadata maps dataset names to `root`, `annotation`, `length`, and `task`;
-annotations contain one image and one human caption per record.
-Captions referring to the same source image stay in the same split. Exact
-visible-pixel duplicates among selected candidates are excluded; review near
-duplicates separately. Counts refer to unique images, so multilingual captions
-can produce more annotation records than images.
-
-RGB sources without EXIF rotation are symlinked without modifying their bytes;
-other inputs are normalized to visible RGB pixels. The tool does not resize or
-crop images. `--target-pixels` records downstream output dimensions; training
-performs the resize. Use `--copy-images` if symlinks are unsuitable.
-The outputs include `train_meta.json`, `val_meta.json`, split annotations, and
-`eval_prompts.jsonl`. Keep source data and generated artifacts local.
+annotations contain an `image` path and `conversations` with a human caption
+and a GPT `<image>` response. Training performs the image resize.
 
 ## Launch training
 
@@ -68,20 +57,18 @@ sharing an architecture with U1.5 does not make the weights interchangeable.
 
 ```bash
 export MODEL_NAME_OR_PATH=/path/to/SenseNova-U1.6-8B-MoT
-export mm_data_path="$PWD/data/custom_style_split/train_meta.json"
+export mm_data_path="$PWD/data/custom_style/custom_style_meta.json"
 export JOB_NAME=custom_style_u16
 export NPROC_PER_NODE=8 wp_size=8
 export lora_r=32 lora_alpha=32 lr=1e-4
 export total_steps=1000 init_steps=20
-export LORA_RESOLUTION_MODE=native_area
 export max_pixels_gen=4194304 min_pixels_gen=4068474
 
 bash shell/train_u1/U1.6_8B_lora.sh
 ```
 
-The default `native_area` policy resizes the complete image to approximately
-2048² pixels while preserving its aspect ratio up to 32-pixel alignment. It
-does not crop or pad to a square. `square_crop` is an explicit alternative.
+The recipe resizes the complete image to approximately 2048² pixels while
+preserving its aspect ratio up to 32-pixel alignment.
 U1.6 packs one image per sequence; the default 8192-token budget leaves room
 for approximately 4096 image tokens and caption/template tokens. Check long
 captions against that budget.
@@ -96,7 +83,7 @@ for `VOCAB_FILE` and `TOKENIZER_PATH` unless explicitly overridden.
 export MODEL_NAME_OR_PATH=/path/to/SenseNova-U1-8B-MoT-SFT
 export VOCAB_FILE=/path/to/matching/tokenizer
 export TOKENIZER_PATH="$VOCAB_FILE"
-export mm_data_path="$PWD/data/custom_style_split/train_meta.json"
+export mm_data_path="$PWD/data/custom_style/custom_style_meta.json"
 export JOB_NAME=custom_style_u1
 export PYTHON_BIN="$PWD/.venv/bin/python"
 
@@ -135,7 +122,7 @@ the state needed to resume. If using `TRAIN_WORK_DIR`, use absolute input paths.
 Set these variables **before launching training** to enable validation:
 
 ```bash
-export VAL_DATA_META="$PWD/data/custom_style_split/val_meta.json"
+export VAL_DATA_META="$PWD/data/custom_style_val/custom_style_val_meta.json"
 export LORA_EVAL_OUTPUT_DIR="$PWD/RUN/$JOB_NAME/validation"
 export LORA_EVAL_SEED=42 LORA_EVAL_EVERY=100
 export LORA_EVAL_NOISE_REPEATS=2
@@ -186,7 +173,7 @@ auto_resume=false resume_ds=true load_optimizer=all \
 Preserve `LORA_EVAL_OUTPUT_DIR` to reuse validation history; changing its
 dataset, seed, parallel layout, or noise-repeat count invalidates continuation.
 
-## Export, validate, and infer
+## Export and infer
 
 Export a selected checkpoint, using the same base model as training:
 
@@ -196,21 +183,13 @@ python tools/export_lora_to_hf.py \
     --tgt outputs/custom_style_lora \
     --format both \
     --base_model_name_or_path /path/to/SenseNova-U1.6-8B-MoT
-
-python tools/validate_lora_checkpoint.py \
-    --checkpoint RUN/custom_style_u16/500/lora_state.pt \
-    --export-dir outputs/custom_style_lora
 ```
 
-Replace `500` with an existing checkpoint step. The CPU validator checks finite
-tensors, checkpoint/export equivalence, and sampled native-loader behavior.
-Add `--previous-checkpoint` to check that a resumed checkpoint advanced and
-changed adapter weights. It does not assess generated-image quality.
-
+Replace `500` with an existing checkpoint step.
 `--format native` writes `lora.safetensors` for the reference CLI.
 `--format peft` writes `adapter_model.safetensors` and `adapter_config.json` for
-`PeftModel.from_pretrained`; `both` produces all three files and is required by
-the validator. The exporter maps training keys to the HF model layout and
+`PeftModel.from_pretrained`; `both` produces all three files.
+The exporter maps training keys to the HF model layout and
 preserves the trained `alpha / r` scale. Its base-model argument records metadata;
 it does not load or select the inference base.
 
