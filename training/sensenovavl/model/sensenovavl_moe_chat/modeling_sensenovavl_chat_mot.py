@@ -45,8 +45,14 @@ except ImportError:
 
 
 def global_all_reduce_loss(local_sum, local_cnt) -> torch.Tensor:
+    # An integer average truncates when ranks contain different image areas.
+    # Preserve the fractional mean count so the later DP mean of local losses
+    # (and gradients) is exactly sum(local_sum) / sum(local_cnt).
+    local_cnt = local_cnt.to(dtype=torch.float32)
     dist.all_reduce(local_cnt, op=dist.ReduceOp.AVG, group=gpc.get_group(ParallelMode.DATA))
-    return local_sum / local_cnt.clamp_min(1)
+    # Retain the existing loss dtype (including bf16) after normalizing with the
+    # full-precision count, so equal-area validation keeps its previous values.
+    return (local_sum / local_cnt.clamp_min(1)).to(dtype=local_sum.dtype)
 
 
 def calculate_pad_length(seqlen, div_num):
@@ -431,6 +437,9 @@ class SenseNovaVLChatMoTModel(PreTrainedModel):
 
     config_class = SenseNovaVLChatConfig
     main_input_name = "pixel_values"
+    # transformers>=4.50 defines a read-only ``tp_size`` property on
+    # PreTrainedModel; shadow it so ``self.tp_size = ...`` in __init__ works.
+    tp_size = None
 
     def __init__(
         self,
