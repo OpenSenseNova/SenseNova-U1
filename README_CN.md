@@ -50,9 +50,9 @@ SenseNova-U 是基于 [NEO-unify](https://huggingface.co/blog/sensenova/neo-unif
 
 ## 快速开始
 
-**AMD Radeon（Linux）** · [使用 ROCm 运行 U1.6](docs/installation_rocm_CN.md)。
-
 建议使用尽量空闲的 Linux 单卡 CUDA 机器。下面的 `balanced` 配置可按 **24 GB 显存和 64 GB 系统内存**规划，另为 U1.6 权重预留约 **35 GB 磁盘空间**。先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)。下面的命令使用 Python 3.11。
+
+在 Linux 上使用 AMD Radeon 运行 U1.6 Q4_0 文生图，请参阅 [ROCm 安装指南](docs/installation_rocm_CN.md)。
 
 ~~~bash
 git clone --depth 1 https://github.com/OpenSenseNova/SenseNova-U1.git
