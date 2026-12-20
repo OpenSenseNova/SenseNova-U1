@@ -10,6 +10,7 @@ import torch
 from PIL import Image
 
 import sensenova_u1
+from sensenova_u1.prompt_enhance import DEFAULT_PE_MODEL
 from sensenova_u1.utils import (
     DEFAULT_FAST_ACTIVATION_RESERVE_GIB,
     DEFAULT_FAST_VRAM_FRACTION,
@@ -291,13 +292,13 @@ def parse_args() -> argparse.Namespace:
 
     p.add_argument(
         "--enhance",
-        action="store_true",
+        nargs="?",
+        const=DEFAULT_PE_MODEL,
+        metavar="MODEL_PATH",
         help=(
-            "Run the user prompt through an LLM enhancer before T2I inference. "
-            "Helpful for short / loose prompts, especially infographic-style "
-            "generation. Configure via U1_ENHANCE_{BACKEND,ENDPOINT,API_KEY,MODEL} "
-            "env vars; defaults target Gemini 3.1 Pro. "
-            "See docs/prompt_enhancement.md for details."
+            "Expand prompts locally with SenseNova-U1.6-PE-T2I before loading the image model. "
+            "Optionally supply a local PE directory or Hugging Face model ID. "
+            "See docs/prompt_enhancement.md for optional API backends."
         ),
     )
     p.add_argument(
@@ -333,45 +334,44 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def _build_enhancer(args: argparse.Namespace):
-    """Instantiate :class:`PromptEnhancer` + a dedicated event loop iff
-    ``--enhance`` was passed.
-
-    We keep a single event loop for the whole run so the underlying
-    :class:`httpx.AsyncClient` inside the adapter can actually pool
-    connections across samples – spawning a fresh ``asyncio.run`` per
-    sample would otherwise tear the pool down every time.
-
-    Returns:
-        ``(enhancer, loop)`` or ``(None, None)``.
-    """
+def _enhance_prompts(args: argparse.Namespace, prompts: list[str]) -> list[str]:
     if not args.enhance:
-        return None, None
+        return prompts
     import asyncio
+    import os
 
-    from dotenv import load_dotenv
+    from sensenova_u1.prompt_enhance import PromptEnhancer, enhance_prompts
 
-    from sensenova_u1.prompt_enhance import PromptEnhancer
+    backend = (os.getenv("U1_ENHANCE_BACKEND") or "local").lower()
+    if backend == "local":
+        enhanced = enhance_prompts(prompts, args.enhance, device=args.device)
+    else:
 
-    load_dotenv()
-    enhancer = PromptEnhancer.from_env(style="infographic")
-    loop = asyncio.new_event_loop()
-    return enhancer, loop
+        async def expand():
+            enhancer = PromptEnhancer.from_env(backend=backend)
+            try:
+                return [await enhancer.aenhance(prompt) for prompt in prompts]
+            finally:
+                await enhancer.aclose()
 
-
-def _maybe_enhance(enhancer, loop, prompt: str, *, verbose: bool) -> str:
-    """Send ``prompt`` through the enhancer (if configured) and return the result."""
-    if enhancer is None:
-        return prompt
-    enhanced = loop.run_until_complete(enhancer.aenhance(prompt))
-    if verbose:
-        print(f"[enhance] original : {prompt}")
-        print(f"[enhance] enhanced : {enhanced}")
+        enhanced = asyncio.run(expand())
+    if args.print_enhance:
+        for prompt, result in zip(prompts, enhanced, strict=True):
+            print(f"[enhance] original : {prompt}")
+            print(f"[enhance] enhanced : {result}")
     return enhanced
 
 
 def main() -> None:
     args = parse_args()
+    if args.prompt is not None:
+        samples = [{"prompt": args.prompt}]
+    else:
+        with open(args.jsonl, encoding="utf-8") as f:
+            samples = [json.loads(line) for line in f if line.strip()]
+    prompts = _enhance_prompts(args, [sample["prompt"] for sample in samples])
+    for sample, prompt in zip(samples, prompts, strict=True):
+        sample["prompt"] = prompt
     width, height = args.image_size or calculate_image_size()
 
     dtype = {"bfloat16": torch.bfloat16, "float16": torch.float16, "float32": torch.float32}[args.dtype]
@@ -394,110 +394,97 @@ def main() -> None:
             "gguf": args.gguf_checkpoint,
         },
     )
-    enhancer, loop = _build_enhancer(args)
+    with profiler.time_load():
+        engine = SenseNovaU1T2I(
+            args.model_path,
+            device=args.device,
+            dtype=dtype,
+            model_format=args.model_format,
+            gguf_checkpoint=args.gguf_checkpoint,
+            vram_mode=args.vram_mode,
+            device_map=args.device_map,
+            max_memory=args.max_memory,
+            fast_vram_fraction=args.fast_vram_fraction,
+            fast_vram_headroom_gib=args.fast_vram_headroom_gib,
+            fast_activation_reserve_gib=args.fast_activation_reserve_gib,
+            fast_vram_budget_gib=args.fast_vram_budget_gib,
+        )
+    if args.lora_path is not None:
+        print(f"load lora {args.lora_path}")
+        engine.model = load_and_merge_lora_weight_from_safetensors(engine.model, args.lora_path)
+
+    cfg_interval = tuple(args.cfg_interval)
+
+    if args.prompt is not None:
+        prompt = samples[0]["prompt"]
+        print_output_size(width, height)
+        with profiler.time_generate(width, height, args.batch_size):
+            images = engine.generate(
+                prompt,
+                image_size=(width, height),
+                cfg_scale=args.cfg_scale,
+                cfg_norm=args.cfg_norm,
+                timestep_shift=args.timestep_shift,
+                cfg_interval=cfg_interval,
+                num_steps=args.num_steps,
+                batch_size=args.batch_size,
+                seed=args.seed,
+                think_mode=args.think,
+                cfg_batching=not args.no_cfg_batching,
+            )
+        _save_images(images, Path(args.output))
+        if args.think:
+            think_path = Path(args.think_output) if args.think_output else Path(args.output).with_suffix(".think.txt")
+            think_path.parent.mkdir(parents=True, exist_ok=True)
+            think_path.write_text(engine.last_think_text, encoding="utf-8")
+            print(f"[saved] {think_path}")
+            if args.print_think:
+                print("--- think ---")
+                print(engine.last_think_text)
+                print("--- end think ---")
+        profiler.report()
+        return
+
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        with profiler.time_load():
-            engine = SenseNovaU1T2I(
-                args.model_path,
-                device=args.device,
-                dtype=dtype,
-                model_format=args.model_format,
-                gguf_checkpoint=args.gguf_checkpoint,
-                vram_mode=args.vram_mode,
-                device_map=args.device_map,
-                max_memory=args.max_memory,
-                fast_vram_fraction=args.fast_vram_fraction,
-                fast_vram_headroom_gib=args.fast_vram_headroom_gib,
-                fast_activation_reserve_gib=args.fast_activation_reserve_gib,
-                fast_vram_budget_gib=args.fast_vram_budget_gib,
+        from tqdm import tqdm
+    except ImportError:
+
+        def tqdm(x, **_kw):  # type: ignore[no-redef]
+            return x
+
+    for i, sample in enumerate(tqdm(samples, desc="T2I")):
+        w, h = _resolve_size(sample, width, height)
+        seed_i = int(sample.get("seed", args.seed))
+        think_i = bool(sample["think"]) if "think" in sample else args.think
+        prompt = sample["prompt"]
+        print_output_size(w, h, sample_number=i + 1)
+        with profiler.time_generate(w, h, 1):
+            images = engine.generate(
+                prompt,
+                image_size=(w, h),
+                cfg_scale=args.cfg_scale,
+                cfg_norm=args.cfg_norm,
+                timestep_shift=args.timestep_shift,
+                cfg_interval=cfg_interval,
+                num_steps=args.num_steps,
+                batch_size=1,
+                seed=seed_i,
+                think_mode=think_i,
+                cfg_batching=not args.no_cfg_batching,
             )
-        if args.lora_path is not None:
-            print(f"load lora {args.lora_path}")
-            engine.model = load_and_merge_lora_weight_from_safetensors(engine.model, args.lora_path)
+        tag = sample.get("type")
+        stem = f"{i + 1:04d}" + (f"_{tag}" if tag else "") + f"_{w}x{h}.png"
+        images[0].save(out_dir / stem)
+        if think_i:
+            think_stem = stem.replace(".png", ".think.txt")
+            (out_dir / think_stem).write_text(engine.last_think_text, encoding="utf-8")
+            if args.print_think:
+                print(f"[think] sample {i + 1} -> {think_stem}")
 
-        cfg_interval = tuple(args.cfg_interval)
-
-        if args.prompt is not None:
-            prompt = _maybe_enhance(enhancer, loop, args.prompt, verbose=args.print_enhance)
-            print_output_size(width, height)
-            with profiler.time_generate(width, height, args.batch_size):
-                images = engine.generate(
-                    prompt,
-                    image_size=(width, height),
-                    cfg_scale=args.cfg_scale,
-                    cfg_norm=args.cfg_norm,
-                    timestep_shift=args.timestep_shift,
-                    cfg_interval=cfg_interval,
-                    num_steps=args.num_steps,
-                    batch_size=args.batch_size,
-                    seed=args.seed,
-                    think_mode=args.think,
-                    cfg_batching=not args.no_cfg_batching,
-                )
-            _save_images(images, Path(args.output))
-            if args.think:
-                think_path = (
-                    Path(args.think_output) if args.think_output else Path(args.output).with_suffix(".think.txt")
-                )
-                think_path.parent.mkdir(parents=True, exist_ok=True)
-                think_path.write_text(engine.last_think_text, encoding="utf-8")
-                print(f"[saved] {think_path}")
-                if args.print_think:
-                    print("--- think ---")
-                    print(engine.last_think_text)
-                    print("--- end think ---")
-            profiler.report()
-            return
-
-        out_dir = Path(args.output_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        with open(args.jsonl) as f:
-            samples = [json.loads(line) for line in f if line.strip()]
-
-        try:
-            from tqdm import tqdm
-        except ImportError:
-
-            def tqdm(x, **_kw):  # type: ignore[no-redef]
-                return x
-
-        for i, sample in enumerate(tqdm(samples, desc="T2I")):
-            w, h = _resolve_size(sample, width, height)
-            seed_i = int(sample.get("seed", args.seed))
-            think_i = bool(sample["think"]) if "think" in sample else args.think
-            prompt = _maybe_enhance(enhancer, loop, sample["prompt"], verbose=args.print_enhance)
-            print_output_size(w, h, sample_number=i + 1)
-            with profiler.time_generate(w, h, 1):
-                images = engine.generate(
-                    prompt,
-                    image_size=(w, h),
-                    cfg_scale=args.cfg_scale,
-                    cfg_norm=args.cfg_norm,
-                    timestep_shift=args.timestep_shift,
-                    cfg_interval=cfg_interval,
-                    num_steps=args.num_steps,
-                    batch_size=1,
-                    seed=seed_i,
-                    think_mode=think_i,
-                    cfg_batching=not args.no_cfg_batching,
-                )
-            tag = sample.get("type")
-            stem = f"{i + 1:04d}" + (f"_{tag}" if tag else "") + f"_{w}x{h}.png"
-            images[0].save(out_dir / stem)
-            if think_i:
-                think_stem = stem.replace(".png", ".think.txt")
-                (out_dir / think_stem).write_text(engine.last_think_text, encoding="utf-8")
-                if args.print_think:
-                    print(f"[think] sample {i + 1} -> {think_stem}")
-
-        profiler.report()
-    finally:
-        if enhancer is not None:
-            try:
-                loop.run_until_complete(enhancer.aclose())
-            finally:
-                loop.close()
+    profiler.report()
 
 
 if __name__ == "__main__":

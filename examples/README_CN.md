@@ -2,6 +2,8 @@
 
 ComfyUI 用户可参阅 [SenseNova-U1.6 官方模板](comfyui/README.md)。
 
+想先在本地扩写提示词，再生成图片，请直接查看 [PE → U1.6 分步指南](#用-sensenova-u16-pe-t2i-在本地扩写提示词)。
+
 本目录提供 SenseNova-U1 的参考推理脚本。所有脚本均刻意保持自包含——除 `sensenova_u1` 包本身外，仅依赖 `torch`、`transformers`、`pillow`、`numpy`（以及可选的 `tqdm` / `flash-attn`）。
 
 每个任务位于独立的子目录下，并配有对应的 `data/` 示例输入目录：
@@ -11,6 +13,7 @@ examples/
 ├── README.md
 ├── t2i/                       # 文生图
 │   ├── inference.py
+│   ├── pe.py                  # 本地提示词扩写
 │   └── data/
 │       ├── samples.jsonl
 │       ├── samples_reasoning.jsonl
@@ -178,19 +181,38 @@ JSONL 模式下，`--think` 设置本次运行的默认值。样本的 `think` �
 
 文生图默认使用 `4m` 和 `9:16`（1536 × 2720）。例如，`--bucket 8m --aspect_ratio 1:1` 会选中 2880 × 2880。批量推理时，这组参数为未指定宽高的样本设置输出尺寸。
 
-### 信息图场景的 Prompt 增强
+### 用 SenseNova-U1.6-PE-T2I 在本地扩写提示词
 
-`--enhance` 会先调用外部模型扩写提示词，再将结果交给 U1 生成图片。此步骤需要 API 密钥，也会增加一次请求。后端配置见[提示词增强说明](../docs/prompt_enhancement_CN.md)。
+按[安装指南](../docs/installation_CN.md)配置环境，以下命令从**仓库根目录**运行。PE 和 T2I 共用同一环境。
+
+加上 `--enhance` 即可先用 SenseNova-U1.6-PE-T2I 在本地扩写，再生成图片。首次使用会从 Hugging Face 下载模型。PE 释放后才加载 U1.6；JSONL 批量输入也只加载一次 PE。
 
 ```bash
-export U1_ENHANCE_API_KEY="your-api-key"
-
 python examples/t2i/inference.py \
-  --model_path sensenova/SenseNova-U1-8B-MoT \
-  --prompt "如何制作咖啡的教程" \
+  --model_path sensenova/SenseNova-U1.6-8B-MoT \
+  --prompt "A girl with closed eyes, flowers drifting in front of her face" \
   --enhance --print_enhance \
-  --output output.png
+  --width 2048 --height 2048 --seed 42 \
+  --cfg_scale 4.0 --cfg_norm none --timestep_shift 3.0 --num_steps 50 \
+  --vram_mode full --attn_backend sdpa \
+  --output outputs/u16_pe/image.png
 ```
+
+已有权重时，将目录传给 `--model_path`，并使用 `--enhance models/SenseNova-U1.6-PE-T2I`。`--print_enhance` 会打印原始和扩写后的提示词。示例使用 `full` 显存常驻模式，其他选项见[单卡显存模式](#单卡显存模式)。
+
+单独运行 PE：
+
+```bash
+python examples/t2i/pe.py \
+  --prompt "A girl with closed eyes, flowers drifting in front of her face" \
+  > enhanced_prompt.txt
+```
+
+可用 `--model_path` 指定本地 PE 目录，用 `--max_new_tokens` 调整输出上限（默认 1024）。手动分两步运行时，将保存的文本传给图像脚本的 `--prompt`，省略 `--enhance`。
+
+### 信息图场景的 Prompt 增强
+
+外部 API 仍可选用。设置 `U1_ENHANCE_BACKEND=chat_completions` 或 `anthropic`，并按[提示词增强说明](../docs/prompt_enhancement_CN.md)配置 API 凭证。
 
 ## 图像编辑（it2i）
 

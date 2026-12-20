@@ -11,6 +11,7 @@
 | 模型 | 作用 | 仓库状态 | 权重 |
 | --- | --- | --- | --- |
 | [SenseNova-U1.6-8B-MoT](u1.6_model_CN.md) | 原版 U1.6 BF16 分片权重 | 指南 + 案例 | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT/tree/8f582699bac7f1e5362df2a776397d0e1a963b6c) |
+| [SenseNova-U1.6-PE-T2I](../examples/README_CN.md#用-sensenova-u16-pe-t2i-在本地扩写提示词) | 基于 Qwen3.5-9B 的 U1.6 文生图提示词扩写 | Python CLI 示例 | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I) |
 | [SenseNova-U1.5-8B-MoT](u1.5_model_CN.md) | U1.5 基座，支持图像生成、编辑、图文交错和视觉理解 | 指南 + 案例；首页主推 | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT) |
 | SenseNova-U1.5-8B-MoT-TailSteer | U1.5 版本，改善多轮图像编辑稳定性；用法见模型卡 | 仅模型卡 | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT-TailSteer) |
 | SenseNova-U1.5-8B-MoT-SFT | U1.5 监督微调阶段权重 | 仅模型卡 | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT-SFT) |
