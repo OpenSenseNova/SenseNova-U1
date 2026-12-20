@@ -2,6 +2,8 @@
 
 For ComfyUI, see the [official SenseNova-U1.6 templates](comfyui/README.md).
 
+For local prompt enhancement followed by image generation, start with the [PE → U1.6 walkthrough](#local-prompt-enhancement-with-sensenova-u16-pe-t2i).
+
 Reference inference scripts for SenseNova-U1 and its releases. The
 [U1.5 model guide](../docs/u1.5_model.md) contains the shortest commands for
 the current U1.5 checkpoint; this page keeps the full CLI reference and older
@@ -18,6 +20,7 @@ examples/
 ├── README.md
 ├── t2i/                       # text-to-image
 │   ├── inference.py
+│   ├── pe.py                  # local prompt enhancement
 │   └── data/
 │       ├── samples.jsonl
 |       ├── samples_reasoning.jsonl 
@@ -186,19 +189,38 @@ Select an output size with `--bucket` and `--aspect_ratio`. The CLI accepts pixe
 
 Text-to-image defaults to `4m` at `9:16` (1536 × 2720). For example, `--bucket 8m --aspect_ratio 1:1` selects 2880 × 2880. In JSONL mode, the flags set the size for samples without their own dimensions.
 
-### Prompt Enhancement for Infographics
+### Local prompt enhancement with SenseNova-U1.6-PE-T2I
 
-`--enhance` calls an external model to expand the prompt before U1 generates the image. It requires an API key and adds one request. See [prompt enhancement](../docs/prompt_enhancement.md) for backend configuration.
+Set up the [repository environment](../docs/installation.md) and run from the **repository root**. PE and T2I share the same environment.
+
+Add `--enhance` to expand the prompt locally with SenseNova-U1.6-PE-T2I, then generate the image. The models are downloaded from Hugging Face on first use. PE is released before U1.6 loads; JSONL inputs share one PE model load.
 
 ```bash
-export U1_ENHANCE_API_KEY="your-api-key"
-
 python examples/t2i/inference.py \
-  --model_path sensenova/SenseNova-U1-8B-MoT \
-  --prompt "如何制作咖啡的教程" \
+  --model_path sensenova/SenseNova-U1.6-8B-MoT \
+  --prompt "A girl with closed eyes, flowers drifting in front of her face" \
   --enhance --print_enhance \
-  --output output.png
+  --width 2048 --height 2048 --seed 42 \
+  --cfg_scale 4.0 --cfg_norm none --timestep_shift 3.0 --num_steps 50 \
+  --vram_mode full --attn_backend sdpa \
+  --output outputs/u16_pe/image.png
 ```
+
+To reuse downloaded weights, pass their directory to `--model_path` and use `--enhance models/SenseNova-U1.6-PE-T2I`. `--print_enhance` prints the original and expanded prompts. The example uses `full` GPU residency; see [memory modes](#single-gpu-memory-modes) for other options.
+
+To run PE on its own:
+
+```bash
+python examples/t2i/pe.py \
+  --prompt "A girl with closed eyes, flowers drifting in front of her face" \
+  > enhanced_prompt.txt
+```
+
+Use `--model_path` to select a local PE directory and `--max_new_tokens` to adjust its output limit (default: 1024). For a manual two-step workflow, pass the saved text to the image CLI's `--prompt` and omit `--enhance`.
+
+### Prompt Enhancement for Infographics
+
+External API backends remain optional. Set `U1_ENHANCE_BACKEND=chat_completions` or `anthropic` and configure the API credentials as described in [prompt enhancement](../docs/prompt_enhancement.md).
 
 ## Image Editing (it2i)
 

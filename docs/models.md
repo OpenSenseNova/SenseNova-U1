@@ -11,6 +11,7 @@ The status column separates a release with a repository guide from a weight that
 | Model | Role | Repository status | Weights |
 | --- | --- | --- | --- |
 | [SenseNova-U1.6-8B-MoT](u1.6_model.md) | Original U1.6 sharded BF16 checkpoint | Guide + showcase | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT/tree/8f582699bac7f1e5362df2a776397d0e1a963b6c) |
+| [SenseNova-U1.6-PE-T2I](../examples/README.md#local-prompt-enhancement-with-sensenova-u16-pe-t2i) | Qwen3.5-9B text prompt enhancement for U1.6 text-to-image | Python CLI example | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I) |
 | [SenseNova-U1.5-8B-MoT](u1.5_model.md) | U1.5 base for image generation, editing, interleaved output, and visual understanding | Guide + showcase; homepage default | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT) |
 | SenseNova-U1.5-8B-MoT-TailSteer | U1.5 variant for more stable multi-turn image editing; see its model card for usage | Model card only | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT-TailSteer) |
 | SenseNova-U1.5-8B-MoT-SFT | U1.5 checkpoint from the supervised fine-tuning stage | Model card only | [Hugging Face](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT-SFT) |

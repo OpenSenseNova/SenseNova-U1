@@ -75,6 +75,8 @@ U1.5 and U1.6 share the NEO-unify 8B-MoT architecture and have comparable memory
 
 See [installation](docs/installation.md) for environment setup, [examples](examples/README.md) for shared CLI options, and the [U1.6 model guide](docs/u1.6_model.md#run-locally) for U1.6 workflows.
 
+To expand a prompt locally before generating an image, follow the [PE → U1.6 text-to-image walkthrough](examples/README.md#local-prompt-enhancement-with-sensenova-u16-pe-t2i).
+
 ## Benchmarks (U1.6)
 
 <p align="center"><a href="https://huggingface.co/datasets/sensenova/SenseNova-U-showcases/resolve/0957bb9307c6c788412ba9395c43d19db92dc8c4/u1.6/benchmark/U1.6-Benchmark-en.png"><img src="https://huggingface.co/datasets/sensenova/SenseNova-U-showcases/resolve/0957bb9307c6c788412ba9395c43d19db92dc8c4/u1.6/benchmark/U1.6-Benchmark-en.png" alt="U1.6 benchmark results" width="90%"></a></p>
@@ -113,7 +115,7 @@ For local inference, see [installation](docs/installation.md) and [examples](exa
 
 - **U1 serving:** [LightLLM + LightX2V deployment](docs/deployment.md). Serving uses a separate Docker environment.
 - **Training:** [Code and environment](training/README.md).
-- **Prompt enhancement:** Optional [U1.5](docs/u1.5_best_practices.md) and [U1](docs/prompt_enhancement.md) workflows.
+- **Prompt enhancement:** [Local PE → U1.6 text-to-image](examples/README.md#local-prompt-enhancement-with-sensenova-u16-pe-t2i), plus optional [U1.5](docs/u1.5_best_practices.md) and [U1](docs/prompt_enhancement.md) workflows.
 
 ## Contributing
 

@@ -1,63 +1,55 @@
 # Prompt Enhancement for SenseNova-U1
 
-For short infographic prompts, `--enhance` can ask an upstream LLM to add
-layout and text details before U1 generates an image. It adds an API call.
-This page shows how to configure it and includes example outputs.
+`--enhance` expands text-to-image prompts locally with [SenseNova-U1.6-PE-T2I](https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I) before loading the image model. No API key is needed for local inference. See the [PE → U1.6 walkthrough](../examples/README.md#local-prompt-enhancement-with-sensenova-u16-pe-t2i) for a complete command and standalone PE usage.
 
 ## 1. When to use
 
 Use `--enhance` when:
 
 - The user prompt is short or only names a topic (e.g. `"A chart about AI hardware in 2026"`).
-- You are generating for demo / deck / poster use and can afford one extra
-  LLM round-trip before the T2I call.
+- You want more visual detail before image generation and can allow time for prompt enhancement.
 
 Skip `--enhance` when:
 
 - The user already supplies a long, structured, production-ready prompt.
-- Latency or third-party API cost is the primary concern.
+- You want to avoid the additional model load and generation time.
 
 
 ## 2. How it works
 
 ```
-user prompt ──► LLM (system prompt = infographic expander) ──► expanded prompt ──► SenseNova-U1
+user prompt ──► local PE ──► expanded prompt ──► release PE ──► SenseNova-U1
 ```
 
 ## 3. Configuration
 
-All configuration is environment-variable based so the same script can
-switch backends without code changes.
+`--enhance` uses the official PE model from Hugging Face. To reuse downloaded weights, pass `--enhance /path/to/SenseNova-U1.6-PE-T2I`. For JSONL inputs, all prompts are expanded with one model load before image generation starts. `--print_enhance` prints the original and expanded prompts.
+
+To use an external API instead, export `U1_ENHANCE_BACKEND` and the API credentials in your shell. The CLI reads environment variables directly.
 
 | Env var | Default | Purpose |
 | :------ | :------ | :------ |
-| `U1_ENHANCE_BACKEND`  | `chat_completions` | `chat_completions` (OpenAI-compatible) or `anthropic` |
-| `U1_ENHANCE_ENDPOINT` | Gemini OpenAI-compat URL | Full `/chat/completions` or `/v1/messages` URL |
-| `U1_ENHANCE_MODEL`    | `gemini-3.1-pro`   | Model name string sent in the request body |
-| `U1_ENHANCE_API_KEY`  | _unset_            | Bearer token (required) |
-
-Create a `.env` file at the repository root and set `U1_ENHANCE_API_KEY`.
-The script has defaults for the other three settings; set them too when using
-a different backend. Then add `--enhance` to your `examples/t2i/inference.py` command line.
-Add `--print_enhance` to echo the original + enhanced prompt for
-debugging.
+| `U1_ENHANCE_BACKEND`  | `local` | `local`, `chat_completions` (OpenAI-compatible), or `anthropic` |
+| `U1_ENHANCE_ENDPOINT` | Gemini OpenAI-compat URL | API only: full `/chat/completions` or `/v1/messages` URL |
+| `U1_ENHANCE_MODEL`    | `gemini-3.1-pro`   | API only: model name sent in the request body |
+| `U1_ENHANCE_API_KEY`  | _unset_            | Required for API backends only |
 
 To use **SenseNova 6.7 Flash-Lite** as the enhancer, get an API key from
 [SenseNova Console · token-plan](https://platform.sensenova.cn/token-plan),
 then set:
 
 ```bash
-U1_ENHANCE_BACKEND=chat_completions
-U1_ENHANCE_ENDPOINT=https://token.sensenova.cn/v1/chat/completions
-U1_ENHANCE_MODEL=sensenova-6.7-flash-lite
-U1_ENHANCE_API_KEY=<your SenseNova API key>
+export U1_ENHANCE_BACKEND=chat_completions
+export U1_ENHANCE_ENDPOINT=https://token.sensenova.cn/v1/chat/completions
+export U1_ENHANCE_MODEL=sensenova-6.7-flash-lite
+export U1_ENHANCE_API_KEY="your SenseNova API key"
 ```
 
 ### 3.1 Backend examples
 
 | Model | Backend | Endpoint template |
 | :---- | :------ | :---------------- |
-| Gemini 3.1 Pro (script default) | `chat_completions` | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` |
+| Gemini 3.1 Pro | `chat_completions` | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` |
 | SenseNova 6.7 Flash-Lite | `chat_completions` | `https://token.sensenova.cn/v1/chat/completions` |
 | Anthropic Claude (Sonnet/Opus) | `anthropic` | `https://api.anthropic.com/v1/messages` |
 | Kimi 2.5 | `chat_completions` | `https://api.moonshot.cn/v1/chat/completions` |
@@ -66,7 +58,7 @@ U1_ENHANCE_API_KEY=<your SenseNova API key>
 
 ## 4. Example outputs
 
-The images below show outputs from different prompt enhancers.
+The images below show outputs from external API prompt enhancers.
 
 | Base prompt | No enhance | Gemini 3.1 Pro | SenseNova | Qwen3.6-Plus | Kimi 2.5 |
 | :---------- | :------------- | :------------- | :------------- | :------------- | :------------- |

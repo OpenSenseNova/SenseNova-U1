@@ -75,6 +75,8 @@ U1.5 和 U1.6 使用相同的 NEO-unify 8B-MoT 架构，在相同任务负载、
 
 环境配置见[安装指南](docs/installation_CN.md)，通用命令行参数见[任务示例](examples/README_CN.md)，U1.6 的运行方法见 [U1.6 模型指南](docs/u1.6_model_CN.md#本地运行)。
 
+想先在本地扩写提示词，再生成图片，可直接按照 [PE → U1.6 文生图分步指南](examples/README_CN.md#用-sensenova-u16-pe-t2i-在本地扩写提示词)运行。
+
 ## 评测 (U1.6)
 
 <p align="center"><a href="https://huggingface.co/datasets/sensenova/SenseNova-U-showcases/resolve/0957bb9307c6c788412ba9395c43d19db92dc8c4/u1.6/benchmark/U1.6-Benchmark-zh.png"><img src="https://huggingface.co/datasets/sensenova/SenseNova-U-showcases/resolve/0957bb9307c6c788412ba9395c43d19db92dc8c4/u1.6/benchmark/U1.6-Benchmark-zh.png" alt="U1.6 评测结果" width="90%"></a></p>
@@ -113,7 +115,7 @@ U1.5 和 U1.6 使用相同的 NEO-unify 8B-MoT 架构，在相同任务负载、
 
 - **U1 服务部署：**[LightLLM + LightX2V 部署步骤](docs/deployment_CN.md)。使用独立的 Docker 环境。
 - **训练：**[训练代码与环境](training/README.md)。
-- **提示词增强：**可选的 [U1.5](docs/u1.5_best_practices_CN.md)和 [U1](docs/prompt_enhancement_CN.md) 流程。
+- **提示词增强：**[本地 PE → U1.6 文生图](examples/README_CN.md#用-sensenova-u16-pe-t2i-在本地扩写提示词)，以及可选的 [U1.5](docs/u1.5_best_practices_CN.md)和 [U1](docs/prompt_enhancement_CN.md) 流程。
 
 ## 参与贡献
 

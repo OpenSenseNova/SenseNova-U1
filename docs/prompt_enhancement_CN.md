@@ -1,55 +1,54 @@
 # SenseNova-U1 提示词增强
 
-短信息图提示词常缺少版式和文字细节。开启 `--enhance` 后，脚本会先调用上游 LLM 扩写提示词，再交给 U1 生成图片，因此会多一次 API 请求。本页说明配置方法并展示输出样例。
+`--enhance` 默认使用 [SenseNova-U1.6-PE-T2I](https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I) 在本地扩写文生图提示词，再加载图像模型。本地推理无需 API 密钥。完整命令和单独扩写的用法见 [PE → U1.6 指南](../examples/README_CN.md#用-sensenova-u16-pe-t2i-在本地扩写提示词)。
 
 ## 1. 使用时机
 
 在以下情况使用 `--enhance`：
 
 - 用户提示词较短，或仅指明了一个主题（例如 `"2026年人工智能硬件图表"`）。
-- 为演示文稿/幻灯片/海报生成素材，并且在调用文生图（T2I）模型之前，可以接受增加一轮额外的 LLM 交互开销。
+- 希望在生图前补充视觉细节，并且可以接受扩写带来的额外耗时。
 
 在以下情况跳过 `--enhance`：
 
 - 用户已提供一段长篇、结构化且可直接用于生产的提示词。
-- 延迟或第三方 API 成本是首要考量因素。
+- 希望省去额外的模型加载和扩写时间。
 
 
 ## 2. 工作原理
 
 ```
-user prompt ──► LLM (system prompt = infographic expander) ──► expanded prompt ──► SenseNova-U1
+user prompt ──► local PE ──► expanded prompt ──► release PE ──► SenseNova-U1
 ```
 
 ## 3. 配置
 
-所有配置均基于环境变量，因此同一脚本无需修改代码即可切换后端。
+`--enhance` 使用 Hugging Face 上的官方 PE 模型。已有权重时，传入 `--enhance /path/to/SenseNova-U1.6-PE-T2I`。JSONL 批量输入会共用一次模型加载，完成所有扩写后再开始生图。`--print_enhance` 会打印原始和扩写后的提示词。
+
+如需使用外部 API，在 shell 中导出 `U1_ENHANCE_BACKEND` 和 API 凭证。CLI 直接读取环境变量。
 
 | 环境变量 | 默认值 | 用途 |
 | :------ | :------ | :------ |
-| `U1_ENHANCE_BACKEND`  | `chat_completions` | `chat_completions`（兼容 OpenAI）或 `anthropic` |
-| `U1_ENHANCE_ENDPOINT` | Gemini OpenAI 兼容 URL | 完整的 `/chat/completions` 或 `/v1/messages` URL |
-| `U1_ENHANCE_MODEL`    | `gemini-3.1-pro`   | 请求体中发送的模型名称字符串 |
-| `U1_ENHANCE_API_KEY`  | 未设置 | Bearer token（必填） |
-
-在仓库根目录创建 `.env` 文件，至少填入 `U1_ENHANCE_API_KEY`。其余三项有脚本默认值；换后端时再覆盖。运行 `examples/t2i/inference.py` 时加上 `--enhance`。
-添加 `--print_enhance` 可显示原始提示词和增强后的提示词，便于调试。
+| `U1_ENHANCE_BACKEND`  | `local` | `local`、`chat_completions`（兼容 OpenAI）或 `anthropic` |
+| `U1_ENHANCE_ENDPOINT` | Gemini OpenAI 兼容 URL | 仅用于 API：完整的 `/chat/completions` 或 `/v1/messages` URL |
+| `U1_ENHANCE_MODEL`    | `gemini-3.1-pro`   | 仅用于 API：请求体中发送的模型名称 |
+| `U1_ENHANCE_API_KEY`  | 未设置 | 仅 API 后端必填 |
 
 如需使用 **SenseNova 6.7 Flash-Lite** 作为增强器，请从
 [SenseNova 控制台 · Token Plan](https://platform.sensenova.cn/token-plan) 获取 API 密钥，然后设置：
 
 ```bash
-U1_ENHANCE_BACKEND=chat_completions
-U1_ENHANCE_ENDPOINT=https://token.sensenova.cn/v1/chat/completions
-U1_ENHANCE_MODEL=sensenova-6.7-flash-lite
-U1_ENHANCE_API_KEY=<your SenseNova API key>
+export U1_ENHANCE_BACKEND=chat_completions
+export U1_ENHANCE_ENDPOINT=https://token.sensenova.cn/v1/chat/completions
+export U1_ENHANCE_MODEL=sensenova-6.7-flash-lite
+export U1_ENHANCE_API_KEY="your SenseNova API key"
 ```
 
 ### 3.1 后端配置示例
 
 | 模型 | 后端 | 端点示例 |
 | :---- | :------ | :---------------- |
-| Gemini 3.1 Pro（脚本默认） | `chat_completions` | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` |
+| Gemini 3.1 Pro | `chat_completions` | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` |
 | SenseNova 6.7 Flash-Lite | `chat_completions` | `https://token.sensenova.cn/v1/chat/completions` |
 | Anthropic Claude（Sonnet/Opus） | `anthropic` | `https://api.anthropic.com/v1/messages` |
 | Kimi 2.5 | `chat_completions` | `https://api.moonshot.cn/v1/chat/completions` |
@@ -58,7 +57,7 @@ U1_ENHANCE_API_KEY=<your SenseNova API key>
 
 ## 4. 输出示例
 
-下表展示不同提示词增强模型的输出样例。
+下表展示外部 API 提示词增强器的输出样例。
 
 | 基础提示词 | 无增强 | Gemini 3.1 Pro | SenseNova | Qwen3.6-Plus | Kimi 2.5 |
 | :---------- | :------------- | :------------- | :------------- | :------------- | :------------- |
