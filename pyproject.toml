@@ -54,6 +54,7 @@ dependencies = [
     # open because only the high-level AsyncClient is used and the API has been
     # stable since 0.24.
     "httpx>=0.27,<1",
+    "python-dotenv>=1,<2",
 ]
 
 [project.optional-dependencies]
