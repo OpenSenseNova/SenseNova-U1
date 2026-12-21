@@ -21,6 +21,7 @@ Reference environment:
 | OS | Linux |
 | Python | 3.11 |
 | PyTorch | 2.8 |
+| Transformers | `>=5.2.0,<6` for Qwen3.5 support. The lockfile pins 5.15.0. |
 | CUDA wheel | cu128 |
 | Runtime modes | `balanced` or `low` for offload |
 

@@ -43,7 +43,7 @@ class ProjectBoundariesTest(unittest.TestCase):
         self.assertTrue(training_only.isdisjoint(inference_dependencies))
         self.assertNotIn("pre-commit", inference_dependencies)
         self.assertIn("torch==2.8.0", inference["project"]["dependencies"])
-        self.assertIn("transformers>=4.57.1,<6", inference["project"]["dependencies"])
+        self.assertIn("transformers>=5.2.0,<6", inference["project"]["dependencies"])
         self.assertIn("accelerate>=1.1,<2", inference["project"]["dependencies"])
         self.assertIn("huggingface-hub>=0.34,<2", inference["project"]["dependencies"])
         self.assertIn("safetensors>=0.4.3,<1", inference["project"]["dependencies"])

@@ -185,7 +185,7 @@ JSONL 模式下，`--think` 设置本次运行的默认值。样本的 `think` �
 
 按[安装指南](../docs/installation_CN.md)配置环境，以下命令从**仓库根目录**运行。PE 和 T2I 共用同一环境。
 
-加上 `--enhance` 即可先用 SenseNova-U1.6-PE-T2I 在本地扩写，再生成图片。首次使用会从 Hugging Face 下载模型。PE 释放后才加载 U1.6；JSONL 批量输入也只加载一次 PE。
+`--enhance` 默认使用 SenseNova-U1.6-PE-T2I 在本地扩写。如果环境变量 `U1_ENHANCE_BACKEND` 已设为外部 API，使用 `--enhance sensenova/SenseNova-U1.6-PE-T2I` 可确保提示词留在本地。首次使用会从 Hugging Face 下载模型。PE 释放后才加载 U1.6。JSONL 批量输入也只加载一次 PE。
 
 ```bash
 python examples/t2i/inference.py \

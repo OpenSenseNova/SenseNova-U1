@@ -35,7 +35,7 @@ classifiers = [
 dependencies = [
     "torch==2.8.0",
     "torchvision==0.23.0",
-    "transformers>=4.57.1,<6",
+    "transformers>=5.2.0,<6",
     "accelerate>=1.1,<2",
     "huggingface-hub>=0.34,<2",
     "safetensors>=0.4.3,<1",

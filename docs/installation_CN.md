@@ -20,6 +20,7 @@
 | 操作系统 | Linux |
 | Python | 3.11 |
 | PyTorch | 2.8 |
+| Transformers | `>=5.2.0,<6`，以支持 Qwen3.5。锁文件固定为 5.15.0。 |
 | CUDA wheel | cu128 |
 | 运行模式 | 使用 offload 时选 `balanced` 或 `low` |
 
