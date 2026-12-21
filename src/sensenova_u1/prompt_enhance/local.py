@@ -21,16 +21,19 @@ def enhance_prompts(
         return []
 
     import torch
+    import transformers
     from huggingface_hub import snapshot_download
-    from transformers import AutoModelForImageTextToText, AutoTokenizer
+    from packaging.version import Version
 
+    if Version(transformers.__version__) < Version("5.2.0"):
+        raise RuntimeError("Local Qwen3.5 prompt enhancement requires transformers>=5.2.0,<6. Run `uv sync --locked`.")
     path = Path(model_path).expanduser()
     if not path.is_dir():
         path = Path(snapshot_download(str(model_path)))
     system_prompt = (path / "system_prompt.txt").read_text(encoding="utf-8").strip()
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
-    model = AutoModelForImageTextToText.from_pretrained(
+    tokenizer = transformers.AutoTokenizer.from_pretrained(path, local_files_only=True)
+    model = transformers.AutoModelForImageTextToText.from_pretrained(
         path,
         dtype=torch.bfloat16,
         device_map={"": str(device)},
@@ -54,7 +57,10 @@ def enhance_prompts(
                 tokens = output[0, inputs["input_ids"].shape[1] :].tolist()
                 if not tokens or tokens[-1] not in eos:
                     raise RuntimeError("Incomplete prompt. Increase max_new_tokens when running pe.py.")
-                enhanced.append(tokenizer.decode(tokens, skip_special_tokens=True).strip())
+                text = tokenizer.decode(tokens, skip_special_tokens=True).strip()
+                if not text:
+                    raise RuntimeError("Prompt enhancement returned an empty prompt.")
+                enhanced.append(text)
     finally:
         del model, inputs, output
         gc.collect()

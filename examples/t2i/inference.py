@@ -293,11 +293,11 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--enhance",
         nargs="?",
-        const=DEFAULT_PE_MODEL,
+        const=True,
         metavar="MODEL_PATH",
         help=(
             "Expand prompts locally with SenseNova-U1.6-PE-T2I before loading the image model. "
-            "Optionally supply a local PE directory or Hugging Face model ID. "
+            "A local PE directory or Hugging Face model ID overrides U1_ENHANCE_BACKEND. "
             "See docs/prompt_enhancement.md for optional API backends."
         ),
     )
@@ -343,8 +343,9 @@ def _enhance_prompts(args: argparse.Namespace, prompts: list[str]) -> list[str]:
     from sensenova_u1.prompt_enhance import PromptEnhancer, enhance_prompts
 
     backend = (os.getenv("U1_ENHANCE_BACKEND") or "local").lower()
-    if backend == "local":
-        enhanced = enhance_prompts(prompts, args.enhance, device=args.device)
+    model_path = None if args.enhance is True else args.enhance
+    if model_path is not None or backend == "local":
+        enhanced = enhance_prompts(prompts, model_path or DEFAULT_PE_MODEL, device=args.device)
     else:
 
         async def expand():

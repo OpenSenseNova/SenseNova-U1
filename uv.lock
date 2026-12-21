@@ -1136,7 +1136,7 @@ requires-dist = [
     { name = "torch", specifier = "==2.8.0", index = "https://download.pytorch.org/whl/cu128" },
     { name = "torchvision", specifier = "==0.23.0", index = "https://download.pytorch.org/whl/cu128" },
     { name = "tqdm", specifier = "==4.67.1" },
-    { name = "transformers", specifier = ">=4.57.1,<6" },
+    { name = "transformers", specifier = ">=5.2.0,<6" },
 ]
 provides-extras = ["flash", "gguf", "dev"]
 

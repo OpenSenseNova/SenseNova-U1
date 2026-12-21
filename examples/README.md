@@ -193,7 +193,7 @@ Text-to-image defaults to `4m` at `9:16` (1536 × 2720). For example, `--bucket 
 
 Set up the [repository environment](../docs/installation.md) and run from the **repository root**. PE and T2I share the same environment.
 
-Add `--enhance` to expand the prompt locally with SenseNova-U1.6-PE-T2I, then generate the image. The models are downloaded from Hugging Face on first use. PE is released before U1.6 loads; JSONL inputs share one PE model load.
+By default, `--enhance` expands the prompt locally with SenseNova-U1.6-PE-T2I. If your shell sets `U1_ENHANCE_BACKEND` to an API, use `--enhance sensenova/SenseNova-U1.6-PE-T2I` to keep prompts local. The models are downloaded from Hugging Face on first use. PE is released before U1.6 loads. JSONL inputs share one PE model load.
 
 ```bash
 python examples/t2i/inference.py \

@@ -22,14 +22,28 @@ spec.loader.exec_module(t2i)
 
 
 class LocalPromptEnhancementTest(unittest.TestCase):
-    def test_one_load_for_multiple_prompts_and_release_on_success_or_truncation(self):
-        for ending in (7, 99):
-            with self.subTest(ending=ending), tempfile.TemporaryDirectory() as directory:
+    def test_qwen35_generation_is_available(self):
+        from transformers import AutoConfig, AutoModelForImageTextToText
+
+        with torch.device("meta"):
+            config = AutoConfig.for_model("qwen3_5")
+            model = AutoModelForImageTextToText.from_config(config, attn_implementation="sdpa")
+        self.assertTrue(model.can_generate())
+
+    def test_old_transformers_fails_before_downloading_weights(self):
+        with patch("transformers.__version__", "5.1.0"), patch("huggingface_hub.snapshot_download") as download:
+            with self.assertRaisesRegex(RuntimeError, "transformers>=5.2.0"):
+                enhance_prompts(["a blue sky"])
+            download.assert_not_called()
+
+    def test_one_load_for_multiple_prompts_and_release_on_success_or_failure(self):
+        for ending, decoded in ((7, "expanded"), (99, "partial"), (7, ""), (7, " \n")):
+            with self.subTest(ending=ending, decoded=decoded), tempfile.TemporaryDirectory() as directory:
                 (Path(directory) / "system_prompt.txt").write_text("Expand the prompt.")
                 tokenizer = Mock()
                 tokenizer.convert_tokens_to_ids.return_value = [7, 8]
                 tokenizer.apply_chat_template.return_value.to.return_value = {"input_ids": torch.tensor([[1, 2]])}
-                tokenizer.decode.return_value = "expanded"
+                tokenizer.decode.return_value = decoded
                 refs = []
 
                 class Model:
@@ -51,13 +65,16 @@ class LocalPromptEnhancementTest(unittest.TestCase):
                     patch("torch.cuda.device", return_value=nullcontext()) as cuda_device,
                     patch("torch.cuda.empty_cache") as empty_cache,
                 ):
-                    if ending == 7:
+                    if ending == 99:
+                        with self.assertRaisesRegex(RuntimeError, "Incomplete prompt"):
+                            enhance_prompts(["first"], device="cuda:1")
+                    elif not decoded.strip():
+                        with self.assertRaises(RuntimeError):
+                            enhance_prompts(["first"], device="cuda:1")
+                    else:
                         self.assertEqual(enhance_prompts(["first", "second"], device="cuda:1"), ["expanded"] * 2)
                         self.assertEqual(tokenizer.apply_chat_template.call_count, 2)
                         self.assertFalse(tokenizer.apply_chat_template.call_args.kwargs["enable_thinking"])
-                    else:
-                        with self.assertRaisesRegex(RuntimeError, "Incomplete prompt"):
-                            enhance_prompts(["first"], device="cuda:1")
                     download.assert_called_once_with(DEFAULT_PE_MODEL)
                     load.assert_called_once()
                     self.assertEqual(load.call_args.kwargs["device_map"], {"": "cuda:1"})
@@ -90,13 +107,32 @@ class T2IPromptEnhancementTest(unittest.TestCase):
             self.assertEqual(t2i._enhance_prompts(args, ["original"]), ["original"])
             self.assertEqual(local.call_count, 1)
 
+    def test_explicit_model_overrides_api_backend(self):
+        env = {"U1_ENHANCE_BACKEND": "chat_completions", "U1_ENHANCE_API_KEY": "test-key"}
+        enhancer = SimpleNamespace(aenhance=AsyncMock(return_value="remote"), aclose=AsyncMock())
+        for model in ("./local-model", DEFAULT_PE_MODEL):
+            argv = ["t2i", "--model_path", "image-model", "--device", "cpu", "--prompt", "private", "--enhance", model]
+            with (
+                self.subTest(model=model),
+                patch.object(sys, "argv", argv),
+                patch.dict(os.environ, env),
+                patch("sensenova_u1.prompt_enhance.enhance_prompts", return_value=["expanded"]) as local,
+                patch("sensenova_u1.prompt_enhance.PromptEnhancer.from_env", return_value=enhancer) as remote,
+            ):
+                args = t2i.parse_args()
+                self.assertEqual(t2i._enhance_prompts(args, [args.prompt]), ["expanded"])
+                local.assert_called_once_with(["private"], model, device="cpu")
+                remote.assert_not_called()
+
     def test_explicit_api_backend_closes_on_failure(self):
-        args = SimpleNamespace(enhance=DEFAULT_PE_MODEL, device="cpu", print_enhance=False)
+        argv = ["t2i", "--model_path", "image-model", "--prompt", "original", "--enhance"]
         enhancer = SimpleNamespace(aenhance=AsyncMock(side_effect=RuntimeError("API failed")), aclose=AsyncMock())
         with (
+            patch.object(sys, "argv", argv),
             patch.dict(os.environ, {"U1_ENHANCE_BACKEND": "chat_completions"}),
             patch("sensenova_u1.prompt_enhance.PromptEnhancer.from_env", return_value=enhancer),
         ):
+            args = t2i.parse_args()
             with self.assertRaisesRegex(RuntimeError, "API failed"):
                 t2i._enhance_prompts(args, ["original"])
             enhancer.aclose.assert_awaited_once()
@@ -129,9 +165,9 @@ class T2IPromptEnhancementTest(unittest.TestCase):
                 engine = Mock(last_think_text="test")
                 engine.generate.return_value = [Image.new("RGB", (1, 1))]
 
-                def expand(args, prompts):
+                def expand(prompts, model_path, *, device):
                     events.append("enhance")
-                    self.assertEqual(args.enhance, DEFAULT_PE_MODEL)
+                    self.assertEqual(model_path, DEFAULT_PE_MODEL)
                     return [p + " expanded" for p in prompts]
 
                 def load(*args, **kwargs):
@@ -141,7 +177,8 @@ class T2IPromptEnhancementTest(unittest.TestCase):
 
                 with (
                     patch.object(sys, "argv", argv),
-                    patch.object(t2i, "_enhance_prompts", side_effect=expand),
+                    patch.dict(os.environ, {}, clear=True),
+                    patch("sensenova_u1.prompt_enhance.enhance_prompts", side_effect=expand),
                     patch.object(t2i, "SenseNovaU1T2I", side_effect=load),
                 ):
                     t2i.main()
