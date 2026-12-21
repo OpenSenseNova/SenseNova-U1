@@ -347,6 +347,9 @@ def _enhance_prompts(args: argparse.Namespace, prompts: list[str]) -> list[str]:
     if model_path is not None or backend == "local":
         enhanced = enhance_prompts(prompts, model_path or DEFAULT_PE_MODEL, device=args.device)
     else:
+        from dotenv import load_dotenv
+
+        load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
 
         async def expand():
             enhancer = PromptEnhancer.from_env(backend=backend)

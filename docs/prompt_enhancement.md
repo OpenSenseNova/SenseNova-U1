@@ -25,7 +25,9 @@ user prompt ──► local PE ──► expanded prompt ──► release PE �
 
 `--enhance` uses the official PE model from Hugging Face. To reuse downloaded weights, pass `--enhance /path/to/SenseNova-U1.6-PE-T2I`. For JSONL inputs, all prompts are expanded with one model load before image generation starts. `--print_enhance` prints the original and expanded prompts.
 
-An explicit directory or Hugging Face model ID after `--enhance` always runs PE locally. To send prompts to an external API, export `U1_ENHANCE_BACKEND` and the API credentials in your shell, then pass `--enhance` without a model.
+An explicit directory or Hugging Face model ID after `--enhance` always runs PE locally.
+
+To use an external API, export `U1_ENHANCE_BACKEND=chat_completions` or `U1_ENHANCE_BACKEND=anthropic` in your shell and pass `--enhance` without a model. Only then does the CLI read `.env` in the repository root for the endpoint, model, and API key. Shell values take precedence. Setting the backend in `.env` alone keeps prompts local.
 
 | Env var | Default | Purpose |
 | :------ | :------ | :------ |

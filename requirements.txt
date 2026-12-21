@@ -16,3 +16,4 @@ pillow==12.0.0
 tqdm==4.67.1
 packaging==25.0
 httpx>=0.27,<1
+python-dotenv>=1,<2

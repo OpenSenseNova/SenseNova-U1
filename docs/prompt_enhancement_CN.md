@@ -25,7 +25,9 @@ user prompt ──► local PE ──► expanded prompt ──► release PE �
 
 `--enhance` 使用 Hugging Face 上的官方 PE 模型。已有权重时，传入 `--enhance /path/to/SenseNova-U1.6-PE-T2I`。JSONL 批量输入会共用一次模型加载，完成所有扩写后再开始生图。`--print_enhance` 会打印原始和扩写后的提示词。
 
-在 `--enhance` 后显式指定目录或 Hugging Face 模型 ID 时，始终在本地扩写。如需将提示词发送给外部 API，请在 shell 中导出 `U1_ENHANCE_BACKEND` 和 API 凭证，然后只传 `--enhance`，不指定模型。
+在 `--enhance` 后显式指定目录或 Hugging Face 模型 ID 时，始终在本地扩写。
+
+如需使用外部 API，请在 shell 中导出 `U1_ENHANCE_BACKEND=chat_completions` 或 `U1_ENHANCE_BACKEND=anthropic`，然后只传 `--enhance`，不指定模型。此时 CLI 才会从仓库根目录的 `.env` 读取端点、模型名和 API 密钥，shell 中的值优先。仅在 `.env` 中设置后端时，提示词仍在本地扩写。
 
 | 环境变量 | 默认值 | 用途 |
 | :------ | :------ | :------ |

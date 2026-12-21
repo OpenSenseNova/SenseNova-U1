@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 import torch
 from PIL import Image
 
@@ -93,15 +94,18 @@ class LocalPromptEnhancementTest(unittest.TestCase):
 
 
 class T2IPromptEnhancementTest(unittest.TestCase):
-    def test_default_local_backend_and_disabled_enhancement(self):
-        args = SimpleNamespace(enhance="local-model", device="cpu", print_enhance=False)
+    def test_dotenv_cannot_switch_default_local_backend_to_api(self):
+        args = SimpleNamespace(enhance=True, device="cpu", print_enhance=False)
         with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(t2i, "__file__", str(Path(directory) / "examples/t2i/inference.py")),
             patch.dict(os.environ, {}, clear=True),
             patch("sensenova_u1.prompt_enhance.enhance_prompts", return_value=["expanded"]) as local,
             patch("sensenova_u1.prompt_enhance.PromptEnhancer.from_env") as remote,
         ):
+            (Path(directory) / ".env").write_text("U1_ENHANCE_BACKEND=chat_completions\n")
             self.assertEqual(t2i._enhance_prompts(args, ["original"]), ["expanded"])
-            local.assert_called_once_with(["original"], "local-model", device="cpu")
+            local.assert_called_once_with(["original"], DEFAULT_PE_MODEL, device="cpu")
             remote.assert_not_called()
             args.enhance = None
             self.assertEqual(t2i._enhance_prompts(args, ["original"]), ["original"])
@@ -123,6 +127,26 @@ class T2IPromptEnhancementTest(unittest.TestCase):
                 self.assertEqual(t2i._enhance_prompts(args, [args.prompt]), ["expanded"])
                 local.assert_called_once_with(["private"], model, device="cpu")
                 remote.assert_not_called()
+
+    def test_api_uses_dotenv_endpoint_and_shell_key(self):
+        endpoint = "https://custom.invalid/v1/chat/completions"
+        env = {"U1_ENHANCE_BACKEND": "chat_completions", "U1_ENHANCE_API_KEY": "shell-key"}
+
+        def respond(request):
+            self.assertEqual(str(request.url), endpoint)
+            self.assertEqual(request.headers["Authorization"], "Bearer shell-key")
+            return httpx.Response(200, request=request, json={"choices": [{"message": {"content": "expanded"}}]})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(t2i, "__file__", str(Path(directory) / "examples/t2i/inference.py")),
+            patch.dict(os.environ, env, clear=True),
+            patch.object(httpx, "AsyncClient", return_value=client),
+        ):
+            (Path(directory) / ".env").write_text(f"U1_ENHANCE_ENDPOINT={endpoint}\nU1_ENHANCE_API_KEY=file-key\n")
+            args = SimpleNamespace(enhance=True, print_enhance=False)
+            self.assertEqual(t2i._enhance_prompts(args, ["original"]), ["expanded"])
 
     def test_explicit_api_backend_closes_on_failure(self):
         argv = ["t2i", "--model_path", "image-model", "--prompt", "original", "--enhance"]
