@@ -869,7 +869,7 @@ def get_tmp_file_name(tmp_local_folder: str, fp: str):
 
 def get_boto3_meta(fp: str, tmp_local_folder: str, is_async: bool) -> Boto3MetaInfo:
     assert fp.startswith("s3://"), f"Path '{fp}' is not a boto3 url"
-    parts = fp.lstrip("s3://").split(os.path.sep)
+    parts = fp.removeprefix("s3://").split(os.path.sep)
     match = boto3_url_re.match(parts[0])
     assert match is not None, f"url '{fp}' is not a valid boto3 url"
     bucket_name, endpoint = match.group(1), match.group(2)
@@ -891,7 +891,7 @@ def get_boto3_meta(fp: str, tmp_local_folder: str, is_async: bool) -> Boto3MetaI
 
 def get_volc_meta(fp: str, tmp_local_folder: str, is_async: bool) -> VolcMetaInfo:
     assert fp.startswith("vc://"), f"Path '{fp}' is not a volc url"
-    parts = fp.lstrip("vc://").split(os.path.sep)
+    parts = fp.removeprefix("vc://").split(os.path.sep)
     match = volc_url_re.match(parts[0])
     assert match is not None, f"url '{fp}' is not a valid volc url"
     bucket_name, endpoint = match.group(1), match.group(2)
@@ -917,7 +917,7 @@ def get_volc_meta(fp: str, tmp_local_folder: str, is_async: bool) -> VolcMetaInf
 
 def get_ali_meta(fp: str, tmp_local_folder: str, is_async: bool) -> AliMetaInfo:
     assert fp.startswith("ali://"), f"Path '{fp}' is not a ali url"
-    parts = fp.lstrip("ali://").split(os.path.sep)
+    parts = fp.removeprefix("ali://").split(os.path.sep)
     match = ali_url_re.match(parts[0])
     assert match is not None, f"url '{fp}' is not a valid ali url"
     bucket_name, endpoint = match.group(1), match.group(2)
