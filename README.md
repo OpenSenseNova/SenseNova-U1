@@ -30,6 +30,7 @@ This repository contains the inference examples, training code, and documentatio
 
 ## News
 
+- **2026-12-25:** Released [SenseNova-U1.6-PE-T2I](https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I), which expands brief ideas into detailed U1.6 prompts for richer visuals, a less AI-generated look, and more design-forward results. Now available **locally** and in [ComfyUI](https://huggingface.co/Comfy-Org/SenseNova-U1).
 - **2026-11-24:** Released [U1.6](docs/u1.6_model.md) and its 4-step and 8-step distilled variants, now officially supported in [ComfyUI](https://huggingface.co/Comfy-Org/SenseNova-U1). U1.6 brings richer visual expression and introduces native self-correction to better match the prompt.
 - **2026-11-04:** Released [U1.5 TailSteer](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT-TailSteer), a full checkpoint for more stable multi-turn image editing. Use it with the existing editing script by changing the model path.
 - **2026-09-24:** Released the [U1.5 8-step V2 LoRA](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT-LoRAs/blob/main/SenseNova-U1.5-8B-MoT-LoRA-8step-V2.safetensors). Compared with the first 8-step adapter, it improves color balance and contrast while reducing oversharpening. It runs with the U1.5 base model.
@@ -45,6 +46,7 @@ This repository contains the inference examples, training code, and documentatio
 | [SenseNova-U1.6-8B-MoT-LoRAs](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-LoRAs/tree/main) | 4-step and 8-step LoRAs for the U1.6 base, with Python and ComfyUI files |
 | [SenseNova-U1.6-8B-MoT-Native](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-Native/tree/main) | Consolidated BF16, FP8 W8A8, and INT8 ConvRot W8A8 conversions |
 | [SenseNova-U1.6-8B-MoT-GGUF](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-GGUF/tree/main) | Q4_0, Q6_K, and Q8_0 conversions |
+| [SenseNova-U1.6-PE-T2I](https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I) | BF16 prompt enhancement model for U1.6, with local and ComfyUI support |
 
 Other releases and community integrations are listed in the [model catalog](docs/models.md).
 
