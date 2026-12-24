@@ -27,6 +27,8 @@ user prompt ──► local PE ──► expanded prompt ──► release PE �
 
 An explicit directory or Hugging Face model ID after `--enhance` always runs PE locally.
 
+Local PE uses the tested decoding defaults: thinking off, sampling on, temperature `1.0`, top-k `20`, top-p `0.95`, seed `42`, and `4096` maximum new tokens. ComfyUI's presence penalty has no direct `transformers.generate()` equivalent and is not applied.
+
 To use an external API, export `U1_ENHANCE_BACKEND=chat_completions` or `U1_ENHANCE_BACKEND=anthropic` in your shell and pass `--enhance` without a model. Only then does the CLI read `.env` in the repository root for the endpoint, model, and API key. Shell values take precedence. Setting the backend in `.env` alone keeps prompts local.
 
 | Env var | Default | Purpose |

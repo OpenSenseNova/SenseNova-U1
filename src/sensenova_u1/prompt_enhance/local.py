@@ -5,6 +5,11 @@ from pathlib import Path
 from typing import Sequence
 
 DEFAULT_PE_MODEL = "sensenova/SenseNova-U1.6-PE-T2I"
+DEFAULT_PE_MAX_NEW_TOKENS = 4096
+DEFAULT_PE_SEED = 42
+DEFAULT_PE_TEMPERATURE = 1.0
+DEFAULT_PE_TOP_K = 20
+DEFAULT_PE_TOP_P = 0.95
 
 
 def enhance_prompts(
@@ -12,11 +17,21 @@ def enhance_prompts(
     model_path: str | Path = DEFAULT_PE_MODEL,
     *,
     device: str | None = None,
-    max_new_tokens: int = 1024,
+    max_new_tokens: int = DEFAULT_PE_MAX_NEW_TOKENS,
+    seed: int = DEFAULT_PE_SEED,
+    temperature: float = DEFAULT_PE_TEMPERATURE,
+    top_k: int = DEFAULT_PE_TOP_K,
+    top_p: float = DEFAULT_PE_TOP_P,
 ) -> list[str]:
     """Expand prompts with one model load, then release the model and its GPU cache."""
-    if max_new_tokens < 1 or any(not isinstance(p, str) or not p.strip() for p in prompts):
-        raise ValueError("Provide non-empty prompts and a positive token limit.")
+    if (
+        max_new_tokens < 1
+        or temperature <= 0
+        or top_k < 0
+        or not 0 < top_p <= 1
+        or any(not isinstance(p, str) or not p.strip() for p in prompts)
+    ):
+        raise ValueError("Provide non-empty prompts and valid sampling parameters.")
     if not prompts:
         return []
 
@@ -53,7 +68,16 @@ def enhance_prompts(
                 inputs = tokenizer.apply_chat_template(
                     messages, add_generation_prompt=True, enable_thinking=False, return_tensors="pt", return_dict=True
                 ).to(device)
-                output = model.generate(**inputs, do_sample=False, max_new_tokens=max_new_tokens, eos_token_id=eos)
+                torch.manual_seed(seed)
+                output = model.generate(
+                    **inputs,
+                    do_sample=True,
+                    temperature=temperature,
+                    top_k=top_k,
+                    top_p=top_p,
+                    max_new_tokens=max_new_tokens,
+                    eos_token_id=eos,
+                )
                 tokens = output[0, inputs["input_ids"].shape[1] :].tolist()
                 if not tokens or tokens[-1] not in eos:
                     raise RuntimeError("Incomplete prompt. Increase max_new_tokens when running pe.py.")

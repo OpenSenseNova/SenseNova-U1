@@ -14,7 +14,15 @@ import httpx
 import torch
 from PIL import Image
 
-from sensenova_u1.prompt_enhance import DEFAULT_PE_MODEL, enhance_prompts
+from sensenova_u1.prompt_enhance import (
+    DEFAULT_PE_MAX_NEW_TOKENS,
+    DEFAULT_PE_MODEL,
+    DEFAULT_PE_SEED,
+    DEFAULT_PE_TEMPERATURE,
+    DEFAULT_PE_TOP_K,
+    DEFAULT_PE_TOP_P,
+    enhance_prompts,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("t2i_example", ROOT / "examples/t2i/inference.py")
@@ -46,12 +54,14 @@ class LocalPromptEnhancementTest(unittest.TestCase):
                 tokenizer.apply_chat_template.return_value.to.return_value = {"input_ids": torch.tensor([[1, 2]])}
                 tokenizer.decode.return_value = decoded
                 refs = []
+                generation_kwargs = []
 
                 class Model:
                     def eval(self):
                         return self
 
                     def generate(self, **kwargs):
+                        generation_kwargs.append(kwargs)
                         return torch.tensor([[1, 2, 3, ending]])
 
                 def load_model(*args, **kwargs):
@@ -63,6 +73,7 @@ class LocalPromptEnhancementTest(unittest.TestCase):
                     patch("huggingface_hub.snapshot_download", return_value=directory) as download,
                     patch("transformers.AutoTokenizer.from_pretrained", return_value=tokenizer),
                     patch("transformers.AutoModelForImageTextToText.from_pretrained", side_effect=load_model) as load,
+                    patch("torch.manual_seed") as manual_seed,
                     patch("torch.cuda.device", return_value=nullcontext()) as cuda_device,
                     patch("torch.cuda.empty_cache") as empty_cache,
                 ):
@@ -76,6 +87,14 @@ class LocalPromptEnhancementTest(unittest.TestCase):
                         self.assertEqual(enhance_prompts(["first", "second"], device="cuda:1"), ["expanded"] * 2)
                         self.assertEqual(tokenizer.apply_chat_template.call_count, 2)
                         self.assertFalse(tokenizer.apply_chat_template.call_args.kwargs["enable_thinking"])
+                    for kwargs in generation_kwargs:
+                        self.assertTrue(kwargs["do_sample"])
+                        self.assertEqual(kwargs["temperature"], DEFAULT_PE_TEMPERATURE)
+                        self.assertEqual(kwargs["top_k"], DEFAULT_PE_TOP_K)
+                        self.assertEqual(kwargs["top_p"], DEFAULT_PE_TOP_P)
+                        self.assertEqual(kwargs["max_new_tokens"], DEFAULT_PE_MAX_NEW_TOKENS)
+                    self.assertEqual(manual_seed.call_count, len(generation_kwargs))
+                    manual_seed.assert_called_with(DEFAULT_PE_SEED)
                     download.assert_called_once_with(DEFAULT_PE_MODEL)
                     load.assert_called_once()
                     self.assertEqual(load.call_args.kwargs["device_map"], {"": "cuda:1"})
@@ -90,6 +109,14 @@ class LocalPromptEnhancementTest(unittest.TestCase):
                 enhance_prompts([" "])
             with self.assertRaises(ValueError):
                 enhance_prompts(["prompt"], max_new_tokens=0)
+            with self.assertRaises(ValueError):
+                enhance_prompts(["prompt"], temperature=0)
+            with self.assertRaises(ValueError):
+                enhance_prompts(["prompt"], top_k=-1)
+            with self.assertRaises(ValueError):
+                enhance_prompts(["prompt"], top_p=0)
+            with self.assertRaises(ValueError):
+                enhance_prompts(["prompt"], top_p=1.1)
             download.assert_not_called()
 
 

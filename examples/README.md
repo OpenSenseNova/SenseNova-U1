@@ -195,6 +195,8 @@ Set up the [repository environment](../docs/installation.md) and run from the **
 
 By default, `--enhance` expands the prompt locally with SenseNova-U1.6-PE-T2I. If your shell sets `U1_ENHANCE_BACKEND` to an API, use `--enhance sensenova/SenseNova-U1.6-PE-T2I` to keep prompts local. The models are downloaded from Hugging Face on first use. PE is released before U1.6 loads. JSONL inputs share one PE model load.
 
+The local path uses the BF16 PE and BF16 U1.6 checkpoints. PE decoding matches the tested ComfyUI settings where Transformers has a direct equivalent: thinking off, sampling on, temperature `1.0`, top-k `20`, top-p `0.95`, seed `42`, and up to `4096` new tokens. ComfyUI's presence penalty has no direct `transformers.generate()` equivalent and is not applied.
+
 ```bash
 python examples/t2i/inference.py \
   --model_path sensenova/SenseNova-U1.6-8B-MoT \
@@ -216,7 +218,7 @@ python examples/t2i/pe.py \
   > enhanced_prompt.txt
 ```
 
-Use `--model_path` to select a local PE directory and `--max_new_tokens` to adjust its output limit (default: 1024). For a manual two-step workflow, pass the saved text to the image CLI's `--prompt` and omit `--enhance`.
+Use `--model_path` to select a local PE directory. The standalone CLI also exposes `--max_new_tokens`, `--seed`, `--temperature`, `--top_k`, and `--top_p`; their defaults match the tested settings above. For a manual two-step workflow, pass the saved text to the image CLI's `--prompt` and omit `--enhance`.
 
 ### Prompt Enhancement for Infographics
 

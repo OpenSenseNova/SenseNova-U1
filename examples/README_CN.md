@@ -187,6 +187,8 @@ JSONL 模式下，`--think` 设置本次运行的默认值。样本的 `think` �
 
 `--enhance` 默认使用 SenseNova-U1.6-PE-T2I 在本地扩写。如果环境变量 `U1_ENHANCE_BACKEND` 已设为外部 API，使用 `--enhance sensenova/SenseNova-U1.6-PE-T2I` 可确保提示词留在本地。首次使用会从 Hugging Face 下载模型。PE 释放后才加载 U1.6。JSONL 批量输入也只加载一次 PE。
 
+本地流程使用 BF16 PE 和 BF16 U1.6 权重。PE 解码参数在 Transformers 有直接对应项的范围内与实测 ComfyUI 设置保持一致：关闭 thinking、开启采样、temperature `1.0`、top-k `20`、top-p `0.95`、seed `42`，最多生成 `4096` 个新 token。ComfyUI 的 presence penalty 在 `transformers.generate()` 中没有直接等价项，因此本地流程不应用该参数。
+
 ```bash
 python examples/t2i/inference.py \
   --model_path sensenova/SenseNova-U1.6-8B-MoT \
@@ -208,7 +210,7 @@ python examples/t2i/pe.py \
   > enhanced_prompt.txt
 ```
 
-可用 `--model_path` 指定本地 PE 目录，用 `--max_new_tokens` 调整输出上限（默认 1024）。手动分两步运行时，将保存的文本传给图像脚本的 `--prompt`，省略 `--enhance`。
+可用 `--model_path` 指定本地 PE 目录。独立 CLI 还提供 `--max_new_tokens`、`--seed`、`--temperature`、`--top_k` 和 `--top_p`，默认值与上述实测设置一致。手动分两步运行时，将保存的文本传给图像脚本的 `--prompt`，省略 `--enhance`。
 
 ### 信息图场景的 Prompt 增强
 

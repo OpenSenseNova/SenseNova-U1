@@ -27,6 +27,8 @@ user prompt ──► local PE ──► expanded prompt ──► release PE �
 
 在 `--enhance` 后显式指定目录或 Hugging Face 模型 ID 时，始终在本地扩写。
 
+本地 PE 使用实测解码默认值：关闭 thinking、开启采样、temperature `1.0`、top-k `20`、top-p `0.95`、seed `42`，最多生成 `4096` 个新 token。ComfyUI 的 presence penalty 在 `transformers.generate()` 中没有直接等价项，因此本地流程不应用该参数。
+
 如需使用外部 API，请在 shell 中导出 `U1_ENHANCE_BACKEND=chat_completions` 或 `U1_ENHANCE_BACKEND=anthropic`，然后只传 `--enhance`，不指定模型。此时 CLI 才会从仓库根目录的 `.env` 读取端点、模型名和 API 密钥，shell 中的值优先。仅在 `.env` 中设置后端时，提示词仍在本地扩写。
 
 | 环境变量 | 默认值 | 用途 |
