@@ -30,6 +30,7 @@ SenseNova-U 是基于 [NEO-unify](https://huggingface.co/blog/sensenova/neo-unif
 
 ## 近期更新
 
+- **2026-12-25**：发布 [SenseNova-U1.6-PE-T2I](https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I)，可将简短创意扩写为详细的 U1.6 提示词，带来更丰富的视觉表现、更弱的 AI 感和更强的设计感。现已支持**本地**运行及 [ComfyUI](https://huggingface.co/Comfy-Org/SenseNova-U1)。
 - **2026-11-24**：发布 [U1.6](docs/u1.6_model_CN.md) 和蒸馏模型(4步/8步)，并正式上线[ComfyUI](https://huggingface.co/Comfy-Org/SenseNova-U1)。U1.6 在提升美学创造力的同时，首次展示了原生自修正能力，让图像创作兼顾美感与准确性。
 - **2026-11-04**：发布 [U1.5 TailSteer](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT-TailSteer) 完整权重，改善连续多轮图像编辑的稳定性。使用现有编辑脚本，将模型路径指向该权重即可。
 - **2026-09-24**：发布 [U1.5 8 步 V2 LoRA](https://huggingface.co/sensenova/SenseNova-U1.5-8B-MoT-LoRAs/blob/main/SenseNova-U1.5-8B-MoT-LoRA-8step-V2.safetensors)。相比第一版 8 步适配器，V2 改善了色彩平衡与对比度，并减轻过锐化；使用时需搭配 U1.5 基座。
@@ -45,6 +46,7 @@ SenseNova-U 是基于 [NEO-unify](https://huggingface.co/blog/sensenova/neo-unif
 | [SenseNova-U1.6-8B-MoT-LoRAs](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-LoRAs/tree/main) | 搭配 U1.6 基座的 4 步和 8 步 LoRA，提供 Python 和 ComfyUI 文件 |
 | [SenseNova-U1.6-8B-MoT-Native](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-Native/tree/main) | 合并版 BF16、FP8 W8A8 和 INT8 ConvRot W8A8 转换权重 |
 | [SenseNova-U1.6-8B-MoT-GGUF](https://huggingface.co/sensenova/SenseNova-U1.6-8B-MoT-GGUF/tree/main) | Q4_0、Q6_K 和 Q8_0 转换权重 |
+| [SenseNova-U1.6-PE-T2I](https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I) | 用于 U1.6 的 BF16 提示词增强模型，支持本地推理和 ComfyUI |
 
 其他发布版本和社区集成见[模型目录](docs/models_CN.md)。
 
