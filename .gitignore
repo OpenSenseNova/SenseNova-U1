@@ -66,6 +66,7 @@ AGENTS.md
 .codex
 
 # Training run artifacts (training/)
+/training/data/
 RUN/
 RUN_*
 llm_ckpts*/
