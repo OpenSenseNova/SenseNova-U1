@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0). Activation-checkpointing
 # logic follows the `torch.utils.checkpoint` pattern with custom RNG handling.
 # -*- encoding: utf-8 -*-

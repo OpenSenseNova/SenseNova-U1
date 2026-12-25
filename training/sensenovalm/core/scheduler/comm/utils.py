@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0); originally adapted from
 # ColossalAI (HPC-AI Tech, Apache-2.0).
 # adopted from https://github.com/hpcaitech/ColossalAI/blob/main/colossalai/communication

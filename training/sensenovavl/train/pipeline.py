@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 import torch
 
 from sensenovalm.core.context import Config
@@ -222,5 +222,21 @@ def get_model(model_args, data_args):
                 "mot_gen" in name
             ):
                 param.requires_grad = True
+
+    lora = gpc.config.get("lora")
+    if lora:
+        from sensenovavl.model.lora import inject_lora
+
+        wrapped = inject_lora(model, **lora)
+
+        # Reentrant checkpointing needs an input with gradients even when the
+        # embeddings and all other base weights are frozen.
+        def enable_input_grad(module, args):
+            args[0].requires_grad_(True)
+
+        model.language_model.layers[0].register_forward_pre_hook(enable_input_grad)
+        if gpc.is_rank_for_log():
+            trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+            logger.info(f"[LoRA] wrapped {len(wrapped)} projections, trainable={trainable:,}")
 
     return model

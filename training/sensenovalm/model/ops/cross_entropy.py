@@ -2,7 +2,7 @@
 # Derived from InternEvo (OpenGVLab, Apache-2.0).
 # Portions adapted from Megatron-DeepSpeed (Microsoft / NVIDIA), NVIDIA
 # Apex (BSD-3-Clause), and NVIDIA NeMo (Apache-2.0).
-# Modifications copyright (c) SenseNovaLM contributors. Licensed under
+# Modifications copyright (c) SenseNova contributors. Licensed under
 # Apache-2.0; original BSD-3-Clause / Apache-2.0 portions retain their
 # respective licenses.
 # Upstream references:

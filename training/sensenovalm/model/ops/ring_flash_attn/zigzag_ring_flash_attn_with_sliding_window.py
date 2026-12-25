@@ -1,7 +1,7 @@
 # --------------------------------------------------------
 # Derived from Ring-Flash-Attention (zhuzilin, MIT).
 # Copyright (c) zhuzilin.
-# Modifications copyright (c) SenseNovaLM contributors. Licensed under
+# Modifications copyright (c) SenseNova contributors. Licensed under
 # Apache-2.0; original MIT portions retain their license.
 # Upstream reference:
 #   https://github.com/zhuzilin/ring-flash-attention/blob/main/ring_flash_attn/zigzag_ring_flash_attn.py

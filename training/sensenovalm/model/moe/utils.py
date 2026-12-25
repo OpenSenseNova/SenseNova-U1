@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0).
 # AllToAll autograd Function based on https://github.com/pytorch/pytorch/pull/40762
 from dataclasses import dataclass

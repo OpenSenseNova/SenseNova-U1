@@ -4,7 +4,7 @@
 # Portions adapted from Flash-Attention (Tri Dao, BSD-3-Clause).
 # RotaryEmbedding follows RoFormer (Su et al., 2021) and the GPT-NeoX
 # implementation; XPos extensions follow Sun et al., 2022.
-# Modifications copyright (c) SenseNovaLM contributors. Licensed under
+# Modifications copyright (c) SenseNova contributors. Licensed under
 # Apache-2.0; original BSD-3-Clause portions retain their license.
 # Upstream references:
 #   https://github.com/Dao-AILab/flash-attention

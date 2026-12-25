@@ -1,7 +1,7 @@
 # --------------------------------------------------------
 # Derived from Flash-Attention (Tri Dao, BSD-3-Clause).
 # Copyright (c) 2022 Tri Dao.
-# Modifications copyright (c) SenseNovaLM contributors. Licensed under
+# Modifications copyright (c) SenseNova contributors. Licensed under
 # Apache-2.0; original BSD-3-Clause portions retain their license.
 # Upstream reference:
 #   https://github.com/Dao-AILab/flash-attention/blob/v0.2.8/flash_attn/flash_attention.py

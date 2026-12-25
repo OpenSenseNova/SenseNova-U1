@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # DistributedSampler interface mirrors `torch.utils.data.distributed.DistributedSampler`
 # (PyTorch, BSD-3-Clause); replay/consumption-tracking extensions are original.
 import math

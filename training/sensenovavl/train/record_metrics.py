@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Uses `LabelSmoother` from HuggingFace transformers (HuggingFace Inc.,
 # Apache-2.0) for per-token loss accounting.
 import os

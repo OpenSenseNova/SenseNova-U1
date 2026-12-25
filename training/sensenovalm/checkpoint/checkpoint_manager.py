@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0).
 import os
 import socket
@@ -21,6 +21,7 @@ from sensenovalm.utils.common import get_current_device
 from sensenovalm.utils.logger import get_logger
 from sensenovalm.utils.megatron_timers import megatron_timer as timer
 from sensenovalm.utils.storage_manager import (
+    get_fns,
     get_storage_manager,
     init_storage_manager,
     llm_load,
@@ -116,7 +117,22 @@ def try_load_internevo_ckpt(ckpt_mm, load_info, train_state: TrainState = None):
     load_content_str, load_ckpt_folder, load_content = process_load_info(load_info)
 
     if load_content.need_load(CheckpointLoadContent.MODEL):
-        load_model_checkpoint(folder=load_ckpt_folder, model=ckpt_mm.model)
+        lora = gpc.config.get("lora")
+        if not lora:
+            load_model_checkpoint(folder=load_ckpt_folder, model=ckpt_mm.model)
+        elif "lora_state.pt" in get_fns(load_ckpt_folder):
+            from sensenovavl.model.lora import load_lora_state_dict
+
+            payload = llm_load(os.path.join(load_ckpt_folder, "lora_state.pt"), map_location="cpu")
+            for key in ("r", "alpha", "dropout"):
+                if payload["lora_config"][key] != lora[key]:
+                    raise ValueError(f"LoRA checkpoint {key} does not match the training configuration")
+            load_lora_state_dict(ckpt_mm.model, payload["lora_state_dict"])
+        else:
+            from sensenovavl.model.lora import require_lora_base_weights
+
+            with require_lora_base_weights(ckpt_mm.model):
+                load_model_checkpoint(folder=load_ckpt_folder, model=ckpt_mm.model)
         load_content_str += f"{CheckpointLoadContent.MODEL}, "
 
     if load_content.not_only_load(CheckpointLoadContent.MODEL):
@@ -723,7 +739,15 @@ class CheckpointManager:
             logger.info(f"Saving checkpoint to `{folder}` at batch count:{train_state.step_count}...")
 
         timer("save-model").start()
-        save_model_checkpoint(folder=folder, model=model)
+        lora = gpc.config.get("lora")
+        if not lora:
+            save_model_checkpoint(folder=folder, model=model)
+        elif gpc.is_rank_for_log():
+            # Adapters are replicated, so only the writer needs a CPU copy.
+            from sensenovavl.model.lora import lora_state_dict
+
+            payload = dict(lora_state_dict=lora_state_dict(model), lora_config=dict(lora), step=train_state.step_count)
+            llm_save(os.path.join(folder, "lora_state.pt"), saved_obj=payload)
         timer("save-model").stop()
 
         # Save averaged model weights (optional) into a sub-folder: <folder>/averaged_model/

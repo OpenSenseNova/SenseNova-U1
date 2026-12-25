@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0).
 # Originally adapted from DeepSpeed (Microsoft, Apache-2.0); routing logic
 # influenced by the GShard paper (Lepikhin et al., 2020).

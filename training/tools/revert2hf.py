@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 """Convert internevo checkpoints to HuggingFace safetensors format.
 
 Handles both dense and MoE (incl. MoT U/G dual-branch) models. Reads internevo

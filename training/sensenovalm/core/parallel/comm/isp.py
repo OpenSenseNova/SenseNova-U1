@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0).
 # Portions adapted from DeepSpeed (Microsoft, Apache-2.0).
 # Upstream references:
@@ -245,7 +245,9 @@ class EmbeddingWeightParallelCommunicator:
         module.register_forward_hook(_post_forward_hook)
         module.register_full_backward_hook(_post_backward_hook)
 
-        if self._freeze is False:
+        # LoRA injection can freeze this weight after `freeze_llm` was read.
+        # The actual parameter state also covers selectively unfrozen weights.
+        if module.weight.requires_grad:
             module.weight.register_post_accumulate_grad_hook(self.grad_reduce_hook)
 
     def grad_reduce_hook(self, param: torch.Tensor):
