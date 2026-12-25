@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Sinusoidal timestep embedding follows standard diffusion / flow-matching
 # practice, e.g. DiT (Peebles & Xie, 2022) and FLUX (Black Forest Labs).
 # Reference: https://github.com/facebookresearch/DiT

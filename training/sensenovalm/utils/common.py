@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0). FLOP-counting routine
 # follows the Megatron-LM paper (Narayanan et al., 2021).
 # -*- encoding: utf-8 -*-

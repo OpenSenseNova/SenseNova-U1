@@ -1,7 +1,7 @@
 # --------------------------------------------------------
 # Derived from NVIDIA Apex (NVIDIA, BSD-3-Clause).
 # Copyright (c) NVIDIA Corporation.
-# Modifications copyright (c) SenseNovaLM contributors. Licensed under
+# Modifications copyright (c) SenseNova contributors. Licensed under
 # Apache-2.0; original BSD-3-Clause portions retain their license.
 # Upstream reference:
 #   https://github.com/NVIDIA/apex/blob/master/apex/normalization/fused_layer_norm

@@ -1,7 +1,7 @@
 # --------------------------------------------------------
 # SenseNovaVL — derived from InternVL (OpenGVLab, MIT).
 # Copyright (c) 2023 OpenGVLab. Licensed under MIT.
-# Copyright (c) SenseNovaLM contributors. Modifications licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Modifications licensed under Apache-2.0.
 # --------------------------------------------------------
 
 import copy

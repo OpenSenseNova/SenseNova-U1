@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0).
 """
 A simple operator selector, used for compatibility with different platforms such as CUDA and Ascend,

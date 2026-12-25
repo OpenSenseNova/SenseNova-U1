@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0); Timer interface follows
 # Megatron-LM (NVIDIA Corporation).
 # Upstream reference: https://github.com/NVIDIA/Megatron-LM

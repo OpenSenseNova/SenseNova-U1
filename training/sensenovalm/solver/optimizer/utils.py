@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # Derived from InternEvo (OpenGVLab, Apache-2.0). Gradient-norm and tensor
 # (un)flatten patterns follow Megatron-LM / DeepSpeed conventions.
 # -*- encoding: utf-8 -*-

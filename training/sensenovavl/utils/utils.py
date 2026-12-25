@@ -1,4 +1,4 @@
-# Copyright (c) SenseNovaLM contributors. Licensed under Apache-2.0.
+# Copyright (c) SenseNova contributors. Licensed under Apache-2.0.
 # RoPE math (1D / 2D) follows RoFormer (Su et al., 2021).
 # References:
 #   https://arxiv.org/abs/2104.09864
