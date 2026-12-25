@@ -853,8 +853,12 @@ class PackedDataset(IterableDataset):
         self.log_freq = log_freq
         self.strict_mode = strict_mode
         if gpc.config.data.get("dynamic_image_version", "v3") == "native_resolution":
-            # TODO: fix hard code
-            self.num_images_expected = 32768
+            # Keep general native-resolution packing unchanged unless a run
+            # explicitly caps image count (e.g. one image per LoRA sequence).
+            image_limit = gpc.config.data.get("native_image_count_limit", 32768)
+            if isinstance(image_limit, bool) or not isinstance(image_limit, int) or image_limit < 1:
+                raise ValueError("native_image_count_limit must be a positive integer")
+            self.num_images_expected = image_limit
             assert self.strict_mode == False, "strict_mode should be False when dynamic_image_version is native_resolution"
         self.debug_mode = debug_mode
         self.replacement = replacement
@@ -900,7 +904,7 @@ class PackedDataset(IterableDataset):
             if hasattr(ds, "max_num_images"):
                 if ds.max_num_images > self.num_images_expected:
                     logger.warning(f"{ds.max_num_images=} of {ds.ds_name} is larger than {self.num_images_expected=}")
-                    ds.max_num_images = num_images_expected
+                    ds.max_num_images = self.num_images_expected
 
             if hasattr(ds, 'max_tokens') and ds.max_tokens > self.max_packed_tokens:
                 logger.warning(f"{ds.max_tokens=} of {ds.ds_name} is larger than {self.max_packed_tokens=}")
